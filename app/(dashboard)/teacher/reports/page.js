@@ -100,13 +100,13 @@ export default function TeacherReports() {
         <div className="table-wrapper">
           <table style={{ tableLayout: 'fixed', width: '100%' }}>
             <colgroup>
-              <col style={{ width: '4%' }} />   {/* # */}
-              <col style={{ width: '24%' }} />  {/* اسم الطالب */}
-              <col style={{ width: '14%' }} />  {/* الجامعة */}
-              <col style={{ width: '20%' }} />  {/* صيدلية التدريب */}
-              <col style={{ width: '22%' }} />  {/* موقع الصيدلية */}
-              <col style={{ width: '8%' }} />   {/* الحالة */}
-              <col style={{ width: '8%' }} />   {/* تاريخ آخر زيارة */}
+              <col style={{ width: '4%' }} />
+              <col style={{ width: '24%' }} />
+              <col style={{ width: '14%' }} />
+              <col style={{ width: '20%' }} />
+              <col style={{ width: '22%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '8%' }} />
             </colgroup>
             <thead>
               <tr>

@@ -227,6 +227,7 @@ export async function exportReportsExcel(
   for (let c = 1; c <= 8; c++) {
     applyHeaderStyle(headerRow.getCell(c), c >= 4);
   }
+  ws1.autoFilter = 'A2:H2'; // filter only on data columns
 
   // ── Data rows ──────────────────────────────────────────
   sortedReports.forEach((r, idx) => {
@@ -326,6 +327,124 @@ export async function exportReportsExcel(
   }
 
   // ── Write file ────────────────────────────────────────
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob   = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a   = document.createElement('a');
+  a.href    = url;
+  a.download = `${finalFilename}_${format(new Date(), 'yyyyMMdd')}.xlsx`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/* ─────────────────────────────────────────────────────────
+   Assignment Summary Excel — Student ↔ Teacher pairs
+   Same styling as exportReportsExcel (blue header, Arial 18,
+   thin borders, RTL for Arabic).
+───────────────────────────────────────────────────────── */
+export async function exportAssignmentsExcel(reports, filename = 'assignments', locale = 'en') {
+  const isAr = locale === 'ar';
+  const ExcelJS = (await import('exceljs')).default;
+
+  const finalFilename = isAr ? 'توزيع الطلاب على المشرفين' : filename;
+
+  // ── Style constants (same as main export) ────────────
+  const BLUE      = { argb: 'FF0B57D0' };
+  const WHITE     = { argb: 'FFFFFFFF' };
+  const BLACK     = { argb: 'FF000000' };
+  const FONT_SIZE = 18;
+  const FONT_NAME = 'Arial';
+
+  const thinBorder = {
+    top:    { style: 'thin', color: BLACK },
+    left:   { style: 'thin', color: BLACK },
+    bottom: { style: 'thin', color: BLACK },
+    right:  { style: 'thin', color: BLACK },
+  };
+
+  const headerFill  = { type: 'pattern', pattern: 'solid', fgColor: BLUE };
+  const headerFont  = { name: FONT_NAME, size: FONT_SIZE, bold: true,  color: WHITE };
+  const dataFont    = { name: FONT_NAME, size: FONT_SIZE, bold: false, color: BLACK };
+  const centerAlign = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+  function applyHeader(cell) {
+    cell.fill = headerFill; cell.font = headerFont;
+    cell.border = thinBorder; cell.alignment = centerAlign;
+  }
+  function applyData(cell) {
+    cell.font = dataFont; cell.border = thinBorder; cell.alignment = centerAlign;
+  }
+
+  // ── Sort by teacher name then student name ────────────
+  const sorted = [...reports].sort((a, b) => {
+    const tA = (a.student.teacher || '').localeCompare(b.student.teacher || '', isAr ? 'ar' : 'en');
+    if (tA !== 0) return tA;
+    return (a.student.name || '').localeCompare(b.student.name || '', isAr ? 'ar' : 'en');
+  });
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'PTMS';
+  wb.modified = new Date();
+
+  const ws = wb.addWorksheet(isAr ? 'توزيع المشرفين' : 'Assignments', {
+    views: [{ rightToLeft: isAr }],
+    pageSetup: { paperSize: 9, orientation: 'portrait', scale: 80 },
+  });
+
+  // Helper: derive training month label from startDate
+  function getMonthLabel(startDate) {
+    if (!startDate) return isAr ? 'غير محدد' : 'Not Set';
+    if (startDate.includes('-07-')) return isAr ? 'شهر السابع' : 'July';
+    if (startDate.includes('-08-')) return isAr ? 'شهر الثامن' : 'August';
+    try {
+      const m = new Date(startDate).getMonth();
+      if (m === 6) return isAr ? 'شهر السابع' : 'July';
+      if (m === 7) return isAr ? 'شهر الثامن' : 'August';
+    } catch {}
+    return isAr ? 'غير محدد' : 'Not Set';
+  }
+
+  // Column widths: No. | Student Name | Teacher | Month
+  ws.columns = [
+    { width: 7.5  }, // A — #
+    { width: 50   }, // B — Student Name
+    { width: 40   }, // C — Teacher
+    { width: 18   }, // D — Training Month
+  ];
+
+  // ── Title row (merged A1:D1) ──────────────────────────
+  const title = isAr
+    ? 'توزيع طلاب التدريب الصيفي على المشرفين الأكاديميين'
+    : 'Summer Training Students — Supervisor Assignments';
+  const titleRow = ws.addRow([title, '', '', '']);
+  titleRow.height = 50;
+  ws.mergeCells('A1:D1');
+  [1, 2, 3, 4].forEach(c => applyHeader(titleRow.getCell(c)));
+
+  // ── Header row ───────────────────────────────────────
+  const headers = isAr
+    ? ['ت', 'اسم الطالب', 'المشرف الأكاديمي', 'شهر التدريب']
+    : ['No.', 'Student Name', 'Supervisor', 'Training Month'];
+  const headerRow = ws.addRow(headers);
+  headerRow.height = 40;
+  [1, 2, 3, 4].forEach(c => applyHeader(headerRow.getCell(c)));
+  ws.autoFilter = 'A2:D2'; // filter only on data columns
+
+  // ── Data rows ─────────────────────────────────────────
+  sorted.forEach((r, idx) => {
+    const row = ws.addRow([
+      String(idx + 1),
+      r.student.name    || '—',
+      r.student.teacher || (isAr ? 'غير معين' : 'Unassigned'),
+      getMonthLabel(r.student.startDate),
+    ]);
+    row.height = 35;
+    [1, 2, 3, 4].forEach(c => applyData(row.getCell(c)));
+  });
+
+  // ── Write & download ──────────────────────────────────
   const buffer = await wb.xlsx.writeBuffer();
   const blob   = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

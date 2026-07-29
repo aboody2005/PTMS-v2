@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from '@/utils/api';
-import { exportReportsCSV, exportReportsExcel } from '@/utils/exportCSV';
+import { exportReportsCSV, exportReportsExcel, exportAssignmentsExcel } from '@/utils/exportCSV';
 import { format } from 'date-fns';
 import { useTranslation } from '@/context/LanguageContext';
 import toast from 'react-hot-toast';
@@ -36,6 +36,22 @@ export default function AdminReports() {
     }
     load();
   }, []);
+
+  const handleExportAssignments = async () => {
+    const loadingToast = toast.loading(locale === 'ar' ? 'جاري تحضير ملف التوزيع...' : 'Preparing assignments file...');
+    try {
+      await exportAssignmentsExcel(
+        filtered,
+        locale === 'ar' ? 'توزيع_الطلاب_على_المشرفين' : 'student_supervisor_assignments',
+        locale
+      );
+      toast.dismiss(loadingToast);
+      toast.success(locale === 'ar' ? 'تم تحميل ملف التوزيع بنجاح!' : 'Assignments file downloaded!');
+    } catch (e) {
+      toast.dismiss(loadingToast);
+      toast.error(locale === 'ar' ? 'فشل تحميل الملف.' : 'Failed to generate file.');
+    }
+  };
 
   const handleExportExcel = async () => {
     const loadingToast = toast.loading(locale === 'ar' ? 'جاري تحضير ملف Excel...' : 'Preparing Excel...');
@@ -94,6 +110,9 @@ export default function AdminReports() {
         </div>
         <div style={{display:'flex',gap:10}}>
           <button className="btn btn-primary" onClick={handleExportExcel}>📥 Excel / {t('sideReports')}</button>
+          <button className="btn btn-primary" onClick={handleExportAssignments} style={{backgroundColor:'var(--purple)',borderColor:'var(--purple)'}}>
+            📋 {locale === 'ar' ? 'Excel / توزيع المشرفين' : 'Excel / Assignments'}
+          </button>
         </div>
       </div>
 
@@ -139,14 +158,14 @@ export default function AdminReports() {
         <div className="table-wrapper">
           <table style={{ tableLayout: 'fixed', width: '100%' }}>
             <colgroup>
-              <col style={{ width: '4%' }} />   {/* # */}
-              <col style={{ width: '22%' }} />  {/* اسم الطالب */}
-              <col style={{ width: '12%' }} />  {/* الجامعة */}
-              <col style={{ width: '17%' }} />  {/* صيدلية التدريب */}
-              <col style={{ width: '18%' }} />  {/* موقع الصيدلية */}
-              <col style={{ width: '11%' }} />  {/* مشرف أكاديمي */}
-              <col style={{ width: '7%' }} />   {/* الحالة */}
-              <col style={{ width: '9%' }} />   {/* تاريخ آخر زيارة */}
+              <col style={{ width: '4%' }} />
+              <col style={{ width: '22%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '17%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '7%' }} />
+              <col style={{ width: '9%' }} />
             </colgroup>
             <thead>
               <tr>

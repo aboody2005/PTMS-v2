@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { requireAdmin } from '@/lib/apiAuth';
 
 function getAdminClient() {
   return createClient(
@@ -9,13 +10,21 @@ function getAdminClient() {
   );
 }
 
-// POST — bulk import names from parsed CSV/Excel
+// POST — bulk import names from parsed CSV/Excel (admin only)
 // Body: { names: string[] }
 export async function POST(req) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+
   try {
     const { names } = await req.json();
     if (!Array.isArray(names) || names.length === 0) {
       return NextResponse.json({ error: 'names array is required' }, { status: 400 });
+    }
+
+    // Cap import size to prevent resource exhaustion
+    if (names.length > 2000) {
+      return NextResponse.json({ error: 'Cannot import more than 2000 names at once' }, { status: 400 });
     }
 
     const supabase = getAdminClient();
@@ -42,8 +51,13 @@ export async function POST(req) {
     const skipped = [];
 
     for (const rawName of names) {
-      const trimmed = rawName.trim();
+      const trimmed = String(rawName).trim();
       if (!trimmed) continue;
+      // Enforce a reasonable length per name
+      if (trimmed.length > 200) {
+        skipped.push(trimmed);
+        continue;
+      }
       const lower = trimmed.toLowerCase();
 
       if (existingNames.has(lower)) {
@@ -70,6 +84,6 @@ export async function POST(req) {
     return NextResponse.json({ inserted, skipped: skipped.length, skippedNames: skipped });
   } catch (err) {
     console.error('[official-students import]', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Import failed' }, { status: 500 });
   }
 }

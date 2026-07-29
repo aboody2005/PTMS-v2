@@ -26,8 +26,8 @@ export default function AdminUsers() {
 
   const openTokenModal = (u) => {
     setSelectedUser(u);
-    setActiveToken(u.resetToken || '');
-    setActiveTokenExpiry(u.resetTokenExpiry || '');
+    setActiveToken('');
+    setActiveTokenExpiry('');
     setTokenModal(true);
   };
 
@@ -154,11 +154,6 @@ export default function AdminUsers() {
                     <td style={{fontWeight:600,fontSize:'0.875rem'}}>{u.name}</td>
                     <td className="text-sm">
                       <div>{u.email}</div>
-                      {u.resetToken && new Date(u.resetTokenExpiry) > new Date() && (
-                        <span className="badge badge-warning" style={{ fontSize: '10px', padding: '2px 6px', marginTop: 4, display: 'inline-block' }}>
-                          {locale === 'ar' ? '🔑 رمز نشط' : '🔑 Active Token'}
-                        </span>
-                      )}
                     </td>
                     <td>
                       <span className={`badge badge-${u.role==='admin'?'error':u.role==='teacher'?'info':'success'}`}>

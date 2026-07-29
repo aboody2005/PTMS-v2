@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { requireAdmin } from '@/lib/apiAuth';
 
 function getAdminClient() {
   return createClient(
@@ -9,14 +10,22 @@ function getAdminClient() {
   );
 }
 
-// PATCH — edit a student's name
+// PATCH — edit a student's name (admin only)
 export async function PATCH(req, { params }) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+
   try {
     const { id } = await params;
-    const { name } = await req.json();
+    const body = await req.json();
+    const { name } = body;
 
     if (!name || !name.trim()) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 });
+    }
+
+    if (name.trim().length > 200) {
+      return NextResponse.json({ error: 'Name is too long' }, { status: 400 });
     }
 
     const supabase = getAdminClient();
@@ -46,12 +55,15 @@ export async function PATCH(req, { params }) {
     return NextResponse.json({ student: data });
   } catch (err) {
     console.error('[official-students PATCH]', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update student' }, { status: 500 });
   }
 }
 
-// DELETE — remove a student
+// DELETE — remove a student (admin only)
 export async function DELETE(req, { params }) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+
   try {
     const { id } = await params;
     const supabase = getAdminClient();
@@ -65,6 +77,6 @@ export async function DELETE(req, { params }) {
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('[official-students DELETE]', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete student' }, { status: 500 });
   }
 }

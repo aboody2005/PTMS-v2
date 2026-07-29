@@ -170,37 +170,19 @@ export default function RegisterPage() {
     }
   };
 
-  const handleCreateLocation = async (e) => {
+  const handleCreateLocation = (e) => {
     e.preventDefault();
-    if (!newLocForm.city || !newLocForm.name) {
-      return toast.error(locale === 'ar' ? 'المدينة وموقع الصيدلية مطلوبان' : 'City and Pharmacy Location are required');
-    }
-    setAddingLoc(true);
-    try {
-      const res = await fetch('/api/locations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          city: newLocForm.city,
-          name: newLocForm.name,
-          region: '',
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to create location');
-
-      const newLoc = data.location;
-      setLocations((prev) => [...prev, newLoc]);
-      setForm((prev) => ({ ...prev, locationId: newLoc.id || newLoc._id }));
-      setNewLocationModal(false);
-      setNewLocForm({ city: '', name: '' });
-      toast.success(locale === 'ar' ? 'تم إنشاء موقع الصيدلية وتحديده بنجاح!' : 'Location created and selected!');
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setAddingLoc(false);
-    }
+    // Location creation is restricted to administrators for security reasons.
+    // Students whose pharmacy is not listed should contact the training administrator.
+    toast.error(
+      locale === 'ar'
+        ? 'إضافة موقع جديد متاحة للمسؤولين فقط. إذا لم يكن موقع صيدليتك مدرجاً، تواصل مع مسؤول التدريب لإضافته.'
+        : 'Adding new locations is restricted to administrators. If your pharmacy is not listed, please contact your training administrator to have it added.',
+      { duration: 6000 }
+    );
+    setNewLocationModal(false);
+    setNewLocForm({ city: '', name: '' });
+    setAddingLoc(false);
   };
 
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));

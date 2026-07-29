@@ -13,6 +13,7 @@ export default function AdminAssignments() {
   const [saving, setSaving] = useState(null);
   const [search, setSearch] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState(''); // '' | 'unassigned'
   const [editingStudent, setEditingStudent] = useState(null);
   const [editForm, setEditForm] = useState({ startDate: '', endDate: '', status: '', teacherId: '', locationId: '', trainingDays: [], name: '', email: '', gender: '' });
   const [bulkEndDate, setBulkEndDate] = useState('');
@@ -305,7 +306,9 @@ export default function AdminAssignments() {
 
       const matchStatus = !statusFilter || s.status === statusFilter;
 
-      return matchSearch && matchLocation && matchMonth && matchStatus;
+      const matchTeacher = !teacherFilter || (teacherFilter === 'unassigned' && !s.teacherId);
+
+      return matchSearch && matchLocation && matchMonth && matchStatus && matchTeacher;
     })
     .sort((a, b) => {
       if (sortBy === 'month') {
@@ -377,8 +380,8 @@ export default function AdminAssignments() {
           {
             icon: '🎓', label: locale === 'ar' ? 'إجمالي الطلاب' : 'Total Students',
             value: students.length, color: 'var(--accent)', bg: 'var(--accent-dim)',
-            active: !statusFilter && !monthFilter && !locationFilter,
-            onClick: () => { setStatusFilter(''); setMonthFilter(''); setLocationFilter(''); },
+            active: !statusFilter && !monthFilter && !locationFilter && !teacherFilter,
+            onClick: () => { setStatusFilter(''); setMonthFilter(''); setLocationFilter(''); setTeacherFilter(''); },
           },
           {
             icon: '✅', label: locale === 'ar' ? 'تدريب نشط' : 'Active',
@@ -398,7 +401,8 @@ export default function AdminAssignments() {
             icon: '👨‍🏫', label: locale === 'ar' ? 'بدون مشرف' : 'Unassigned',
             value: students.filter(s => !s.teacherId).length,
             color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',
-            active: false, onClick: null,
+            active: teacherFilter === 'unassigned',
+            onClick: () => setTeacherFilter(teacherFilter === 'unassigned' ? '' : 'unassigned'),
           },
         ].map(({ icon, label, value, color, bg, active, onClick }) => (
           <div

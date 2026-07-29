@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { requireAdmin } from '@/lib/apiAuth';
 
 function getAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -12,7 +13,7 @@ function getAdminClient() {
   });
 }
 
-/** GET /api/locations — public, no auth required (for register page) */
+/** GET /api/locations — public, no auth required (for register page dropdown) */
 export async function GET() {
   try {
     const supabaseAdmin = getAdminClient();
@@ -25,39 +26,47 @@ export async function GET() {
       .order('name', { ascending: true });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to fetch locations' }, { status: 500 });
     }
 
     return NextResponse.json({ locations: locations || [] });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch locations' }, { status: 500 });
   }
 }
 
-/** POST /api/locations — create a new location (admin uses service key via register page too) */
+/** POST /api/locations — create a new location (admin only) */
 export async function POST(req) {
+  // Only admins can create new pharmacy locations
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+
   try {
     const body = await req.json();
     const { name, city, region } = body;
 
-    if (!city) {
+    if (!city || !city.trim()) {
       return NextResponse.json({ error: 'City is required' }, { status: 400 });
+    }
+
+    if (!name || !name.trim()) {
+      return NextResponse.json({ error: 'Location name is required' }, { status: 400 });
     }
 
     const supabaseAdmin = getAdminClient();
 
     const { data: location, error } = await supabaseAdmin
       .from('locations')
-      .insert({ name: name || region || city, city, region: region || '' })
+      .insert({ name: name.trim() || region || city, city: city.trim(), region: region || '' })
       .select()
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to create location' }, { status: 500 });
     }
 
     return NextResponse.json({ location }, { status: 201 });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to create location' }, { status: 500 });
   }
 }

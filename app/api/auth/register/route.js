@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { checkRateLimit } from '@/lib/apiAuth';
+
+// In-memory rate limit store (module-level, persists across requests in the same process)
+const registrationRateLimitStore = new Map();
 
 function getAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -15,15 +19,44 @@ function getAdminClient() {
 }
 
 export async function POST(req) {
+  // Rate limiting: max 5 registration attempts per IP per 10 minutes
+  const rateLimitResult = await checkRateLimit(req, registrationRateLimitStore, 5, 600_000);
+  if (rateLimitResult) return rateLimitResult;
+
   try {
     const body = await req.json();
-    const { name, email, password, role, phone, gender, locationId } = body;
+    const { name, email, password, phone, gender, locationId } = body;
+
+    // ── Basic required field checks ───────────────────────────────────────────
 
     if (!email || !password || !name) {
       return NextResponse.json({ error: 'Name, email, and password are required' }, { status: 400 });
     }
 
-    // Phone is required and must be 07XXXXXXXXX (11 digits)
+    // ── SECURITY: Enforce `student` role for all self-registrations ───────────
+    // The `role` field from the request body is intentionally ignored here.
+    // Only admins can create teacher or admin accounts (via the admin users page
+    // which calls a separate authenticated flow).
+    const targetRole = 'student';
+
+    // ── Password length (enforced server-side) ────────────────────────────────
+    if (password.length < 8) {
+      return NextResponse.json(
+        { error: 'Password must be at least 8 characters' },
+        { status: 400 }
+      );
+    }
+
+    // ── Name validation ───────────────────────────────────────────────────────
+    const trimmedName = String(name).trim();
+    if (!trimmedName || trimmedName.length < 3) {
+      return NextResponse.json({ error: 'Name must be at least 3 characters' }, { status: 400 });
+    }
+    if (trimmedName.length > 200) {
+      return NextResponse.json({ error: 'Name is too long' }, { status: 400 });
+    }
+
+    // ── Phone: required, must be 07XXXXXXXXX (11 digits) ─────────────────────
     if (!phone || !/^07\d{9}$/.test(phone)) {
       return NextResponse.json(
         { error: 'رقم الهاتف مطلوب ويجب أن يبدأ بـ 07 ويتكون من 11 رقماً' },
@@ -31,7 +64,7 @@ export async function POST(req) {
       );
     }
 
-    // Email must be a university email
+    // ── Email: must be a university email ─────────────────────────────────────
     if (!email.toLowerCase().endsWith('@hu.edu.iq')) {
       return NextResponse.json(
         { error: 'البريد الإلكتروني يجب أن ينتهي بـ @hu.edu.iq' },
@@ -39,7 +72,7 @@ export async function POST(req) {
       );
     }
 
-    // Email must contain only ASCII (English) characters
+    // ── Email: must contain only ASCII (English) characters ───────────────────
     if (/[^\x00-\x7F]/.test(email)) {
       return NextResponse.json(
         { error: 'البريد الإلكتروني يجب أن يحتوي على أحرف إنجليزية فقط' },
@@ -48,37 +81,34 @@ export async function POST(req) {
     }
 
     const supabaseAdmin = getAdminClient();
-    const targetRole = role || 'student';
 
-    // 1. Validate name against official_students (students only)
-    if (targetRole === 'student') {
-      const { data: match, error: matchError } = await supabaseAdmin
-        .from('official_students')
-        .select('id, name, is_registered')
-        .ilike('name', name.trim())
-        .maybeSingle();
+    // ── 1. Validate name against official_students ────────────────────────────
+    const { data: match, error: matchError } = await supabaseAdmin
+      .from('official_students')
+      .select('id, name, is_registered')
+      .ilike('name', trimmedName)
+      .maybeSingle();
 
-      if (matchError || !match) {
-        return NextResponse.json(
-          { error: 'اسمك غير موجود في قائمة الطلبة الرسمية. تواصل مع إدارة الجامعة.' },
-          { status: 400 }
-        );
-      }
-
-      if (match.is_registered) {
-        return NextResponse.json(
-          { error: 'هذا الاسم مسجّل مسبقاً. إذا كان الحساب لك فتواصل مع الإدارة.' },
-          { status: 400 }
-        );
-      }
+    if (matchError || !match) {
+      return NextResponse.json(
+        { error: 'اسمك غير موجود في قائمة الطلبة الرسمية. تواصل مع إدارة الجامعة.' },
+        { status: 400 }
+      );
     }
 
-    // 2. Create the auth user (email_confirm: true bypasses SMTP verification)
+    if (match.is_registered) {
+      return NextResponse.json(
+        { error: 'هذا الاسم مسجّل مسبقاً. إذا كان الحساب لك فتواصل مع الإدارة.' },
+        { status: 400 }
+      );
+    }
+
+    // ── 2. Create the auth user ───────────────────────────────────────────────
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
-      user_metadata: { name, role: targetRole },
+      user_metadata: { name: trimmedName, role: targetRole },
     });
 
     if (authError) {
@@ -87,15 +117,14 @@ export async function POST(req) {
 
     const userId = authData.user.id;
 
-    // 2. Upsert profile — the trigger creates it, but may not have run yet.
-    //    UPSERT ensures the row exists and the extra fields are set either way.
+    // ── 3. Upsert profile ─────────────────────────────────────────────────────
     const { error: profileError } = await supabaseAdmin
       .from('profiles')
       .upsert(
         {
           id: userId,
           email,
-          name,
+          name: trimmedName,
           role: targetRole,
           phone: phone || '',
           gender: gender || '',
@@ -107,13 +136,11 @@ export async function POST(req) {
       // Don't fail the whole registration — the trigger may still fix it
     }
 
-    // 3. If student, set locationId on the students row.
-    //    The trigger creates the students row, so retry with a short delay.
-    if (targetRole === 'student' && locationId) {
+    // ── 4. If student, set locationId on the students row ─────────────────────
+    if (locationId) {
       let studentUpdated = false;
       for (let attempt = 0; attempt < 4; attempt++) {
         if (attempt > 0) {
-          // Wait 50ms before retrying (trigger may not have run yet)
           await new Promise((r) => setTimeout(r, 50));
         }
 
@@ -131,43 +158,31 @@ export async function POST(req) {
 
       if (!studentUpdated) {
         // Last resort: insert the student row directly
-        const { error: insertError } = await supabaseAdmin
+        await supabaseAdmin
           .from('students')
           .insert({ user_id: userId, location_id: locationId });
-
-        if (insertError) {
-          // Fallback failed
-        }
       }
     }
-    // 4. Sync official_students — mark the matching row as registered directly
-    //    (done in-process to avoid the fragile fire-and-forget HTTP self-call)
-    try {
-      const { data: match } = await supabaseAdmin
-        .from('official_students')
-        .select('id')
-        .ilike('name', name.trim())
-        .maybeSingle();
 
-      if (match) {
-        await supabaseAdmin
-          .from('official_students')
-          .update({
-            is_registered: true,
-            registered_at: new Date().toISOString(),
-            linked_user_id: userId,
-          })
-          .eq('id', match.id);
-      }
+    // ── 5. Sync official_students — mark the matching row as registered ────────
+    try {
+      await supabaseAdmin
+        .from('official_students')
+        .update({
+          is_registered: true,
+          registered_at: new Date().toISOString(),
+          linked_user_id: userId,
+        })
+        .eq('id', match.id);
     } catch (syncErr) {
       // Non-fatal
     }
 
     return NextResponse.json(
-      { user: { id: userId, email, name, role: targetRole } },
+      { user: { id: userId, email, name: trimmedName, role: targetRole } },
       { status: 200 }
     );
   } catch (err) {
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Registration failed' }, { status: 500 });
   }
 }

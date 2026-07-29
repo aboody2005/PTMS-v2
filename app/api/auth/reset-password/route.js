@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { checkRateLimit } from '@/lib/apiAuth';
+
+// In-memory rate limit store (module-level)
+const resetPasswordRateLimitStore = new Map();
 
 function getAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -15,6 +19,10 @@ function getAdminClient() {
 }
 
 export async function POST(req) {
+  // Rate limiting: max 10 reset attempts per IP per 15 minutes
+  const rateLimitResult = await checkRateLimit(req, resetPasswordRateLimitStore, 10, 900_000);
+  if (rateLimitResult) return rateLimitResult;
+
   try {
     const body = await req.json();
     const { token, password } = body;
@@ -23,8 +31,9 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Token and password are required' }, { status: 400 });
     }
 
-    if (password.length < 6) {
-      return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 });
+    // Enforce consistent 8-character minimum (matches client-side registration)
+    if (password.length < 8) {
+      return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
     }
 
     const supabaseAdmin = getAdminClient();
@@ -52,7 +61,7 @@ export async function POST(req) {
     });
 
     if (authError) {
-      return NextResponse.json({ error: authError.message }, { status: 400 });
+      return NextResponse.json({ error: 'Password reset failed' }, { status: 400 });
     }
 
     // 4. Clear reset token in profiles
@@ -71,6 +80,6 @@ export async function POST(req) {
     return NextResponse.json({ message: 'Password reset successfully' }, { status: 200 });
   } catch (err) {
     console.error('Reset password API error:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Password reset failed' }, { status: 500 });
   }
 }

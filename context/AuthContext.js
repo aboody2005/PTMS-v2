@@ -148,8 +148,9 @@ function serializeProfile(profile) {
     phone: profile.phone || '',
     gender: profile.gender || '',
     profileImage: profile.profile_image || '',
-    resetToken: profile.reset_token || null,
-    resetTokenExpiry: profile.reset_token_expiry || null,
+    // reset_token and reset_token_expiry are intentionally omitted from
+    // the client-side session object. Tokens are only returned by the
+    // server-side generateResetToken endpoint to the requesting admin.
     isActive: profile.is_active !== false,
     createdAt: profile.created_at,
     updatedAt: profile.updated_at,

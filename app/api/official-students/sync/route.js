@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { requireAdmin } from '@/lib/apiAuth';
 
 function getAdminClient() {
   return createClient(
@@ -10,16 +11,22 @@ function getAdminClient() {
 }
 
 /**
- * POST /api/official-students/sync
- * Called after every successful registration.
+ * POST /api/official-students/sync (admin only)
  * Body: { name: string, userId: string }
  *
  * - If name matches an official_student (case-insensitive, trimmed):
  *     → mark is_registered=true, set registered_at + linked_user_id
  * - If no match:
- *     → find the first admin and create a notification for them
+ *     → find all active admins and create a notification for them
+ *
+ * NOTE: The registration flow performs this sync in-process via the admin client
+ * and no longer calls this HTTP endpoint. This route is kept for manual admin
+ * corrections only — hence requiring admin auth.
  */
 export async function POST(req) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+
   try {
     const { name, userId } = await req.json();
     if (!name || !userId) {
@@ -27,7 +34,6 @@ export async function POST(req) {
     }
 
     const supabase = getAdminClient();
-    const normalizedName = name.trim().toLowerCase();
 
     // Find matching official student directly
     const { data: match } = await supabase
@@ -70,16 +76,20 @@ export async function POST(req) {
       return NextResponse.json({ matched: false });
     }
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    console.error('[official-students sync POST]', err);
+    return NextResponse.json({ error: 'Sync failed' }, { status: 500 });
   }
 }
 
 /**
- * GET /api/official-students/sync
+ * GET /api/official-students/sync (admin only)
  * Bulk re-sync: cross-references ALL official_students against profiles
- * to repair stale is_registered flags (e.g. from historical data before the fix).
+ * to repair stale is_registered flags.
  */
-export async function GET() {
+export async function GET(req) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+
   try {
     const supabase = getAdminClient();
 
@@ -130,6 +140,6 @@ export async function GET() {
     return NextResponse.json({ success: true, updated, cleared });
   } catch (err) {
     console.error('[official-students bulk sync]', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Sync failed' }, { status: 500 });
   }
 }

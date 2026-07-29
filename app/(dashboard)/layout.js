@@ -23,6 +23,22 @@ const routeTitleKeys = {
   '/admin/profile': 'sideMyProfile',
 };
 
+/** Roles that are allowed to access each URL prefix. */
+const ROLE_PREFIXES = ['admin', 'teacher', 'student'];
+
+/**
+ * Extract the role segment from a pathname like "/admin/dashboard" → "admin".
+ * Returns null if the path doesn't start with a known role prefix.
+ */
+function getRolePrefixFromPath(pathname) {
+  for (const role of ROLE_PREFIXES) {
+    if (pathname === `/${role}` || pathname.startsWith(`/${role}/`)) {
+      return role;
+    }
+  }
+  return null;
+}
+
 export default function DashboardLayout({ children }) {
   const { user, loading } = useAuth();
   const { t } = useTranslation();
@@ -31,12 +47,34 @@ export default function DashboardLayout({ children }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (!loading && !user) {
-      router.replace('/login');
-    }
-  }, [loading, user, router]);
+    if (loading) return;
 
+    // 1. Not logged in → send to login
+    if (!user) {
+      router.replace('/login');
+      return;
+    }
+
+    // 2. Logged in but accessing a route that belongs to a different role
+    const routeRole = getRolePrefixFromPath(pathname);
+    if (routeRole && routeRole !== user.role) {
+      // Redirect to the user's own dashboard — never show them another role's pages
+      router.replace(`/${user.role}/dashboard`);
+    }
+  }, [loading, user, pathname, router]);
+
+  // Show spinner while auth is resolving OR while a redirect is in progress
   if (loading || !user) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--bg-primary)' }}>
+        <div className="spinner" style={{ width: 48, height: 48 }} />
+      </div>
+    );
+  }
+
+  // Show spinner instead of forbidden content while role mismatch redirect is pending
+  const routeRole = getRolePrefixFromPath(pathname);
+  if (routeRole && routeRole !== user.role) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--bg-primary)' }}>
         <div className="spinner" style={{ width: 48, height: 48 }} />
@@ -59,3 +97,4 @@ export default function DashboardLayout({ children }) {
     </div>
   );
 }
+
