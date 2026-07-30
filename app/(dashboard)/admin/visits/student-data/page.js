@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useTranslation } from '@/context/LanguageContext';
+import { useAuth } from '@/context/AuthContext';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 
@@ -82,7 +83,14 @@ function StatusDot({ registered }) {
 ═══════════════════════════════════════════ */
 export default function StudentDataPage() {
   const { locale } = useTranslation();
+  const { getToken } = useAuth();
   const ar = locale === 'ar';
+
+  /* ── Auth helper ── */
+  const authHeaders = useCallback(async () => {
+    const token = await getToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }, [getToken]);
   const [isMobile, setIsMobile] = useState(
     typeof window !== 'undefined' && window.innerWidth < 640
   );
@@ -128,7 +136,8 @@ export default function StudentDataPage() {
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
-      const res = await fetch('/api/official-students');
+      const headers = await authHeaders();
+      const res = await fetch('/api/official-students', { headers });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setStudents(data.students || []);
@@ -137,7 +146,7 @@ export default function StudentDataPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [ar]);
+  }, [ar, authHeaders]);
 
   // Auto-sync on mount: fetch list first, then silently sync registration
   // status in the background and refresh the list once done.
@@ -145,7 +154,8 @@ export default function StudentDataPage() {
     const init = async () => {
       await load();
       try {
-        await fetch('/api/official-students/sync');
+        const headers = await authHeaders();
+        await fetch('/api/official-students/sync', { headers });
         // Reload silently so the UI updates without a visible spinner
         await load({ silent: true });
       } catch {
@@ -223,11 +233,12 @@ export default function StudentDataPage() {
     if (names.length === 0) return toast.error(ar ? 'أدخل اسماً واحداً على الأقل' : 'Enter at least one name');
     setSaving(true);
     try {
+      const ah = await authHeaders();
       if (names.length === 1) {
         // Single name — use the regular endpoint
         const res = await fetch('/api/official-students', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...ah },
           body: JSON.stringify({ name: names[0] }),
         });
         const data = await res.json();
@@ -237,7 +248,7 @@ export default function StudentDataPage() {
         // Multiple names — use the bulk import endpoint
         const res = await fetch('/api/official-students/import', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...ah },
           body: JSON.stringify({ names }),
         });
         const data = await res.json();
@@ -267,9 +278,10 @@ export default function StudentDataPage() {
     if (!editName.trim()) return toast.error(ar ? 'الاسم مطلوب' : 'Name is required');
     setSaving(true);
     try {
+      const ah = await authHeaders();
       const res = await fetch(`/api/official-students/${editModal.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...ah },
         body: JSON.stringify({ name: editName }),
       });
       const data = await res.json();
@@ -288,8 +300,10 @@ export default function StudentDataPage() {
   const handleDelete = async () => {
     setDeleting(true);
     try {
+      const ah = await authHeaders();
       const res = await fetch(`/api/official-students/${deleteModal.id}`, {
         method: 'DELETE',
+        headers: { ...ah },
       });
       if (!res.ok) throw new Error((await res.json()).error);
       toast.success(ar ? 'تم الحذف' : 'Deleted');
@@ -312,9 +326,10 @@ export default function StudentDataPage() {
     if (selected.size === 0) return;
     setBulkDeleting(true);
     try {
+      const ah = await authHeaders();
       const res = await fetch('/api/official-students/bulk-delete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...ah },
         body: JSON.stringify({ ids: Array.from(selected) }),
       });
       if (!res.ok) throw new Error((await res.json()).error);
@@ -332,7 +347,8 @@ export default function StudentDataPage() {
   const handleSyncAll = async () => {
     setSyncing(true);
     try {
-      const res = await fetch('/api/official-students/sync');
+      const ah = await authHeaders();
+      const res = await fetch('/api/official-students/sync', { headers: { ...ah } });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       const msg = ar
@@ -394,9 +410,10 @@ export default function StudentDataPage() {
     if (importPreview.length === 0) return;
     setImporting(true);
     try {
+      const ah = await authHeaders();
       const res = await fetch('/api/official-students/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...ah },
         body: JSON.stringify({ names: importPreview }),
       });
       const data = await res.json();
