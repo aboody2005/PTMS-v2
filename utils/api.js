@@ -462,8 +462,11 @@ export const api = {
       if (pharmacyNotes !== undefined) updateData.pharmacy_notes = pharmacyNotes;
       if (trainingDays !== undefined) {
         // Allowlist of valid training day values; reject unknown entries
-        const VALID_DAYS = new Set(['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
-          'السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة']);
+        const VALID_DAYS = new Set([
+          'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
+          'saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday',
+          'السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة',
+        ]);
         const sanitizedDays = Array.isArray(trainingDays)
           ? trainingDays
               .filter(d => typeof d === 'string' && VALID_DAYS.has(d))
