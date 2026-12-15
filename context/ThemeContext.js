@@ -3,26 +3,33 @@ import { createContext, useContext, useState, useEffect } from 'react';
 
 const ThemeContext = createContext(null);
 
+function applyDomTheme(next) {
+  const root = document.documentElement;
+  root.setAttribute('data-theme', next);
+  root.classList.toggle('dark', next === 'dark');
+}
+
 export function ThemeProvider({ children }) {
   const [theme, setTheme] = useState('dark');
 
   useEffect(() => {
-    const saved = localStorage.getItem('ptms_theme');
-    if (saved) {
-      Promise.resolve().then(() => {
-        setTheme(saved);
-      });
-    }
+    try {
+      const saved = localStorage.getItem('ptms_theme');
+      const initial = saved === 'light' || saved === 'dark' ? saved : 'dark';
+      applyDomTheme(initial);
+      if (initial !== 'dark') {
+        Promise.resolve().then(() => setTheme(initial));
+      }
+    } catch {}
   }, []);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
 
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
-    localStorage.setItem('ptms_theme', next);
+    applyDomTheme(next);
+    try {
+      localStorage.setItem('ptms_theme', next);
+    } catch {}
   };
 
   return (

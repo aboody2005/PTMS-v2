@@ -111,6 +111,7 @@ const translations = {
     distribTeacher: 'Select Supervisor Teacher',
     distribLocations: 'Select Locations & Pharmacies',
     distribAllPharmacies: 'All Pharmacies in this City',
+    distribAllPharmaciesLabel: 'All Pharmacies in this City',
     distribSaveBtn: 'Apply Student Distribution',
     distribSelectTeacherPrompt: 'Please select a supervisor teacher to manage locations.',
     distribNoStudents: 'No students registered at these pharmacies.',
@@ -379,33 +380,34 @@ const translations = {
   }
 };
 
+function applyDomLocale(next) {
+  document.documentElement.dir = next === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.lang = next;
+}
+
 export function LanguageProvider({ children }) {
   const [locale, setLocale] = useState('ar');
 
   useEffect(() => {
-    const saved = localStorage.getItem('ptms_lang');
-    if (saved && (saved === 'en' || saved === 'ar')) {
-      Promise.resolve().then(() => {
-        setLocale(saved);
-      });
-    }
+    try {
+      const saved = localStorage.getItem('ptms_lang');
+      const initial = saved === 'en' || saved === 'ar' ? saved : 'ar';
+      applyDomLocale(initial);
+      if (initial !== 'ar') {
+        Promise.resolve().then(() => setLocale(initial));
+      }
+    } catch {}
   }, []);
 
-  useEffect(() => {
-    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
-    document.documentElement.lang = locale;
-    localStorage.setItem('ptms_lang', locale);
-    
-    // Set custom font for Arabic
-    if (locale === 'ar') {
-      document.body.style.fontFamily = "var(--font-cairo), var(--font-tajawal), system-ui, -apple-system, sans-serif";
-    } else {
-      document.body.style.fontFamily = '';
-    }
-  }, [locale]);
-
   const toggleLanguage = () => {
-    setLocale(p => p === 'en' ? 'ar' : 'en');
+    setLocale((prev) => {
+      const next = prev === 'en' ? 'ar' : 'en';
+      applyDomLocale(next);
+      try {
+        localStorage.setItem('ptms_lang', next);
+      } catch {}
+      return next;
+    });
   };
 
   const t = (key) => {

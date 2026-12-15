@@ -35,29 +35,45 @@ export async function GET() {
   }
 }
 
-/** POST /api/locations — create a new location (admin only) */
+/** POST /api/locations — create a new location (accessible during registration and admin) */
 export async function POST(req) {
-  // Only admins can create new pharmacy locations
-  const authResult = await requireAdmin(req);
-  if (authResult instanceof Response) return authResult;
-
   try {
     const body = await req.json();
     const { name, city, region } = body;
 
-    if (!city || !city.trim()) {
+    const trimmedCity = String(city || '').trim();
+    const trimmedName = String(name || '').trim();
+
+    if (!trimmedCity || trimmedCity.length < 2) {
       return NextResponse.json({ error: 'City is required' }, { status: 400 });
     }
 
-    if (!name || !name.trim()) {
+    if (!trimmedName || trimmedName.length < 2) {
       return NextResponse.json({ error: 'Location name is required' }, { status: 400 });
     }
 
     const supabaseAdmin = getAdminClient();
 
+    // Check if an identical location already exists in this city to prevent duplicates
+    const { data: existing } = await supabaseAdmin
+      .from('locations')
+      .select('*')
+      .ilike('city', trimmedCity)
+      .ilike('name', trimmedName)
+      .maybeSingle();
+
+    if (existing) {
+      return NextResponse.json({ location: existing }, { status: 200 });
+    }
+
     const { data: location, error } = await supabaseAdmin
       .from('locations')
-      .insert({ name: name.trim() || region || city, city: city.trim(), region: region || '' })
+      .insert({
+        name: trimmedName,
+        city: trimmedCity,
+        region: (region || '').trim(),
+        is_active: true,
+      })
       .select()
       .single();
 
@@ -67,6 +83,6 @@ export async function POST(req) {
 
     return NextResponse.json({ location }, { status: 201 });
   } catch (err) {
-    return NextResponse.json({ error: 'Failed to create location' }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'Failed to create location' }, { status: 500 });
   }
 }

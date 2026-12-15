@@ -16,11 +16,44 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 // ── Internal helpers ─────────────────────────────────────────
 
-/** Get the current authenticated user id */
-async function getCurrentUser() {
-  const { data: { user } } = await supabase.auth.getUser();
-  return user;
+/**
+ * Read the current auth user from the locally stored session.
+ *
+ * `supabase.auth.getUser()` performs a network round-trip to the auth server on
+ * every call, which added a noticeable delay to every list/get/update. The
+ * session is already validated and auto-refreshed by supabase-js, and RLS
+ * enforces access server-side, so reading it locally is both safe and instant.
+ */
+async function getAuthUser() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user || null;
 }
+
+// Role lookups are cached briefly per user so we don't re-query `profiles`
+// before every request. (Client-side scoping only; RLS is the real guard.)
+const ROLE_TTL_MS = 5 * 60 * 1000;
+const roleCache = new Map();
+
+async function getCurrentRole(userId) {
+  if (!userId) return 'student';
+  const hit = roleCache.get(userId);
+  if (hit && Date.now() - hit.at < ROLE_TTL_MS) return hit.role;
+
+  const { data } = await supabase.from('profiles').select('role').eq('id', userId).single();
+  const role = data?.role || 'student';
+  if (data?.role) roleCache.set(userId, { role, at: Date.now() });
+  return role;
+}
+
+/** Get the current authenticated user */
+async function getCurrentUser() {
+  return getAuthUser();
+}
+
+// Explicit column lists avoid pulling sensitive reset tokens over the wire and
+// skip large base64 `profile_image` strings whenever avatars are not displayed.
+const PROFILE_COLS_NO_AVATAR = 'id, name, email, role, phone, gender, is_active, created_at, updated_at';
+const PROFILE_COLS_WITH_AVATAR = 'id, name, email, role, phone, gender, profile_image, is_active, created_at, updated_at';
 
 /** Throw a standardized error from a Supabase query */
 function throwError(error, fallback = 'Request failed') {
@@ -115,9 +148,11 @@ export const api = {
       const role = params.role;
       const search = params.search || '';
 
+      const cols = params.includeAvatar === false ? PROFILE_COLS_NO_AVATAR : PROFILE_COLS_WITH_AVATAR;
+
       let query = supabase
         .from('profiles')
-        .select('*', { count: 'exact' })
+        .select(cols, { count: 'exact' })
         .eq('is_active', true);
 
       if (role) query = query.eq('role', role);
@@ -170,7 +205,7 @@ export const api = {
 
     /** Update user — client-side profile and auth updates */
     update: async (id, body) => {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
+      const authUser = await getAuthUser();
 
       // If updating own auth credentials
       if (authUser && authUser.id === id) {
@@ -283,21 +318,18 @@ export const api = {
       const status = params.status;
 
       // Fetch current user role to apply client-side role scoping
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      const { data: currentProfile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', authUser?.id)
-        .single();
-      const role = currentProfile?.role || 'student';
+      const authUser = await getAuthUser();
+      const role = await getCurrentRole(authUser?.id);
+
+      const studentProfileCols = params.includeAvatar === false ? PROFILE_COLS_NO_AVATAR : PROFILE_COLS_WITH_AVATAR;
 
       let query = supabase
         .from('students')
         .select(`
           *,
-          profiles!user_id(*),
+          profiles!user_id(${studentProfileCols}),
           locations(*),
-          teacher:profiles!teacher_id(*)
+          teacher:profiles!teacher_id(${PROFILE_COLS_NO_AVATAR})
         `);
 
       if (locationId) query = query.eq('location_id', locationId);
@@ -306,11 +338,12 @@ export const api = {
       // explicit query scoping when role is known:
       if (role === 'teacher') query = query.eq('teacher_id', authUser.id);
 
-      const { data: rawStudents, error } = await query;
+      // Run the students and visits queries concurrently (one round-trip instead of two)
+      const [{ data: rawStudents, error }, { data: rawVisits }] = await Promise.all([
+        query,
+        supabase.from('visits').select('student_id, visited_at'),
+      ]);
       if (error) throwError(error, 'Error fetching students');
-
-      // Fetch all visits in one call to check isVisited
-      const { data: rawVisits } = await supabase.from('visits').select('student_id, visited_at');
       const visits = rawVisits || [];
 
       // Helper: clear inactive teacher reference
@@ -411,7 +444,7 @@ export const api = {
 
     /** Get the current student's own profile */
     my: async () => {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
+      const authUser = await getAuthUser();
       if (!authUser) throw new Error('Unauthorized');
 
       const { data: student, error } = await supabase
@@ -439,13 +472,8 @@ export const api = {
       const { university, pharmacyName, pharmacyNotes, startDate, endDate, locationId, latitude, longitude, teacherId, status, attendanceStart, attendanceEnd, trainingDays } = body;
 
       // Get current user role to enforce permission logic
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      const { data: currentProfile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', authUser?.id)
-        .single();
-      const role = currentProfile?.role || 'student';
+      const authUser = await getAuthUser();
+      const role = await getCurrentRole(authUser?.id);
 
       const updateData = {};
       if (university !== undefined) updateData.university = university;
@@ -493,7 +521,14 @@ export const api = {
       }
 
       if (Object.keys(updateData).length > 0) {
-        const { error } = await supabase.from('students').update(updateData).eq('id', id);
+        let { error } = await supabase.from('students').update(updateData).eq('id', id);
+        // Fallback resilience: if training_days column is not yet present in Supabase cache
+        if (error && error.message?.includes('training_days')) {
+          console.warn('training_days column missing in Supabase schema cache; retrying update without it...');
+          delete updateData.training_days;
+          const retry = await supabase.from('students').update(updateData).eq('id', id);
+          error = retry.error;
+        }
         if (error) throwError(error, 'Update failed');
       }
 
@@ -561,7 +596,7 @@ export const api = {
     list: async () => {
       const { data: rawTeachers, error } = await supabase
         .from('profiles')
-        .select(`*, teachers!user_id(*)`)
+        .select(`${PROFILE_COLS_NO_AVATAR}, teachers!user_id(*)`)
         .eq('role', 'teacher')
         .eq('is_active', true)
         .order('name', { ascending: true });
@@ -663,7 +698,7 @@ export const api = {
       const { studentId, notes } = body;
       if (!studentId) throw new Error('studentId is required');
 
-      const { data: { user: authUser } } = await supabase.auth.getUser();
+      const authUser = await getAuthUser();
 
       // Check if already visited
       const { data: existingVisit } = await supabase
@@ -731,13 +766,8 @@ export const api = {
     list: async (params = {}) => {
       const { studentId, teacherId } = params;
 
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      const { data: currentProfile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', authUser?.id)
-        .single();
-      const role = currentProfile?.role || 'student';
+      const authUser = await getAuthUser();
+      const role = await getCurrentRole(authUser?.id);
 
       let query = supabase.from('visits').select('*');
 
@@ -778,42 +808,56 @@ export const api = {
     get: async (params = {}) => {
       const { type, id: targetId } = params;
 
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      const { data: currentProfile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', authUser?.id)
-        .single();
-      const role = currentProfile?.role || 'student';
+      const authUser = await getAuthUser();
+      const role = await getCurrentRole(authUser?.id);
 
       let query = supabase
         .from('students')
         .select(`
           *,
-          profile:profiles!user_id(*),
+          profile:profiles!user_id(id, name, email, phone, gender, is_active),
           location:locations!location_id(*),
-          teacher:profiles!teacher_id(*)
+          teacher:profiles!teacher_id(id, name, is_active)
         `);
+
+      let visitsQuery = supabase.from('visits').select('*').order('visited_at', { ascending: false });
+      let canFetchVisitsInParallel = true;
 
       if (role === 'teacher') {
         query = query.eq('teacher_id', authUser.id);
+        visitsQuery = visitsQuery.eq('teacher_id', authUser.id);
       } else if (role === 'student') {
         query = query.eq('user_id', authUser.id);
+        canFetchVisitsInParallel = false;
       } else if (type === 'teacher' && targetId) {
         query = query.eq('teacher_id', targetId);
+        visitsQuery = visitsQuery.eq('teacher_id', targetId);
       } else if (type === 'student' && targetId) {
         query = query.eq('id', targetId);
+        visitsQuery = visitsQuery.eq('student_id', targetId);
       }
 
-      const { data: students, error: studentsError } = await query;
+      let students;
+      let studentsError;
+      let allVisits = [];
+
+      if (canFetchVisitsInParallel) {
+        const [studentsRes, visitsRes] = await Promise.all([query, visitsQuery]);
+        students = studentsRes.data;
+        studentsError = studentsRes.error;
+        allVisits = visitsRes.data || [];
+      } else {
+        const studentsRes = await query;
+        students = studentsRes.data;
+        studentsError = studentsRes.error;
+      }
+
       if (studentsError) throwError(studentsError, 'Error fetching students data');
 
       const validStudents = (students || []).filter(s => s.profile != null);
 
-      // Fetch all visits in one call for efficiency
-      const studentIds = validStudents.map(s => s.id);
-      let allVisits = [];
-      if (studentIds.length > 0) {
+      if (!canFetchVisitsInParallel && validStudents.length > 0) {
+        const studentIds = validStudents.map(s => s.id);
         const { data: visitsData } = await supabase
           .from('visits')
           .select('*')
@@ -876,24 +920,27 @@ export const api = {
   notifications: {
     /** List notifications for the current user */
     list: async () => {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
+      const authUser = await getAuthUser();
       if (!authUser) throw new Error('Unauthorized');
 
-      const { data: notificationsData, error: fetchError } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', authUser.id)
-        .order('created_at', { ascending: false })
-        .limit(20);
+      const [
+        { data: notificationsData, error: fetchError },
+        { count, error: countError },
+      ] = await Promise.all([
+        supabase
+          .from('notifications')
+          .select('*')
+          .eq('user_id', authUser.id)
+          .order('created_at', { ascending: false })
+          .limit(20),
+        supabase
+          .from('notifications')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', authUser.id)
+          .eq('is_read', false),
+      ]);
 
       if (fetchError) throwError(fetchError, 'Error fetching notifications');
-
-      const { count, error: countError } = await supabase
-        .from('notifications')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', authUser.id)
-        .eq('is_read', false);
-
       if (countError) throwError(countError, 'Error fetching notifications count');
 
       return {
@@ -904,7 +951,7 @@ export const api = {
 
     /** Mark all notifications as read */
     markAllRead: async () => {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
+      const authUser = await getAuthUser();
       if (!authUser) throw new Error('Unauthorized');
 
       const { error } = await supabase

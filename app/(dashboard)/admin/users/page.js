@@ -3,11 +3,38 @@ import { useEffect, useState, useMemo } from 'react';
 import { api } from '@/utils/api';
 import toast from 'react-hot-toast';
 import { useTranslation } from '@/context/LanguageContext';
+import { useAuth } from '@/context/AuthContext';
+import PageHeader from '@/components/ui/PageHeader';
+import StatCard from '@/components/ui/StatCard';
+import StatusBadge from '@/components/ui/StatusBadge';
+import Modal from '@/components/ui/Modal';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import EmptyState from '@/components/ui/EmptyState';
+import SearchInput from '@/components/ui/SearchInput';
+import { PageLoader } from '@/components/ui/LoadingState';
+import { normalizePhoneDigits } from '@/utils/trainingFormat';
+import {
+  Users,
+  UserPlus,
+  KeyRound,
+  Trash2,
+  Eye,
+  EyeOff,
+  Copy,
+  Zap,
+  Info,
+  Loader2,
+  GraduationCap,
+  UserCheck,
+  ShieldCheck,
+} from 'lucide-react';
 
 const EMPTY_FORM = { name: '', email: '', password: '', role: 'student', phone: '', gender: '' };
 
 export default function AdminUsers() {
+  const { user: currentUser } = useAuth();
   const { locale, t } = useTranslation();
+  const isRtl = locale === 'ar';
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -16,6 +43,7 @@ export default function AdminUsers() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(null);
+  const [confirmDeleteUser, setConfirmDeleteUser] = useState(null);
 
   const [tokenModal, setTokenModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -38,10 +66,10 @@ export default function AdminUsers() {
       const data = await api.users.generateResetToken(selectedUser._id);
       setActiveToken(data.resetToken);
       setActiveTokenExpiry(data.resetTokenExpiry);
-      toast.success('Reset token generated!');
+      toast.success(isRtl ? 'تم توليد رمز إعادة التعيين بنجاح!' : 'Reset token generated!');
       load();
     } catch (err) {
-      toast.error(err.message || 'Failed to generate token');
+      toast.error(err.message || (isRtl ? 'فشل توليد الرمز' : 'Failed to generate token'));
     } finally {
       setGeneratingToken(false);
     }
@@ -50,22 +78,24 @@ export default function AdminUsers() {
   const load = async () => {
     setLoading(true);
     try {
-      // Load all users at once — filter client-side
       const data = await api.users.list({ page: 1, limit: 10000 });
       setUsers(data.users || []);
     } catch {}
-    finally { setLoading(false); }
+    finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    Promise.resolve().then(() => {
+      load();
+    });
   }, []);
 
-  // Client-side filtering
   const filtered = useMemo(() => {
-    return users.filter(u => {
-      const matchSearch = !search ||
+    return users.filter((u) => {
+      const matchSearch =
+        !search ||
         u.name?.toLowerCase().includes(search.toLowerCase()) ||
         u.email?.toLowerCase().includes(search.toLowerCase());
       const matchRole = !roleFilter || u.role === roleFilter;
@@ -75,261 +105,447 @@ export default function AdminUsers() {
 
   const handleCreate = async (e) => {
     e.preventDefault();
-    if (form.password.length < 6) {
-      return toast.error(locale === 'ar' ? 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل' : 'Password must be at least 6 characters');
+    if (form.password.length < 8) {
+      return toast.error(isRtl ? 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل' : 'Password must be at least 8 characters');
     }
     setSaving(true);
     try {
       await api.users.create(form);
-      toast.success(locale === 'ar' ? 'تم إنشاء المستخدم بنجاح!' : 'User created successfully!');
-      setModal(false); setForm(EMPTY_FORM); setShowCreatePassword(false); load();
-    } catch (err) { toast.error(err.message); }
-    finally { setSaving(false); }
+      toast.success(isRtl ? 'تم إنشاء المستخدم بنجاح!' : 'User created successfully!');
+      setModal(false);
+      setForm(EMPTY_FORM);
+      setShowCreatePassword(false);
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleDelete = async (id, name) => {
-    if (!confirm(locale === 'ar' ? `هل أنت متأكد من حذف المستخدم "${name}" وكل بياناته نهائياً؟ لا يمكن التراجع عن هذا الإجراء.` : `Permanently delete "${name}" and all their data? This cannot be undone.`)) return;
-    setDeleting(id);
-    try { await api.users.delete(id); toast.success(locale === 'ar' ? 'تم حذف المستخدم بنجاح' : 'User deleted successfully'); load(); }
-    catch (err) { toast.error(err.message); }
-    finally { setDeleting(null); }
+  const confirmDelete = async () => {
+    if (!confirmDeleteUser) return;
+    const { _id } = confirmDeleteUser;
+    setDeleting(_id);
+    try {
+      await api.users.delete(_id);
+      toast.success(isRtl ? 'تم حذف المستخدم بنجاح' : 'User deleted successfully');
+      setConfirmDeleteUser(null);
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setDeleting(null);
+    }
   };
 
-  const set = (k) => (e) => setForm(p => ({ ...p, [k]: e.target.value }));
+  const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
+
+  const roleBadge = (role) => (
+    <StatusBadge variant={role === 'admin' ? 'error' : role === 'teacher' ? 'indigo' : 'success'} dot>
+      {role === 'admin' ? t('roleAdmin') : role === 'teacher' ? t('roleTeacher') : t('roleStudent')}
+    </StatusBadge>
+  );
 
   return (
-    <div>
-      <div className="page-header flex-between" style={{flexWrap:'wrap',gap:12}}>
-        <div>
-          <h1>{t('userMgmt')}</h1>
-          <p className="text-muted">
-            {locale === 'ar'
-              ? `إجمالي المستخدمين: ${users.length}${filtered.length !== users.length ? ` (يظهر: ${filtered.length})` : ''}`
-              : `${users.length} total users${filtered.length !== users.length ? ` (showing: ${filtered.length})` : ''}`}
-          </p>
-        </div>
-        <button className="btn btn-primary" onClick={() => setModal(true)}>{t('addUser')}</button>
+    <div className="space-y-6">
+      <PageHeader
+        title={t('userMgmt')}
+        description={
+          isRtl
+            ? `إجمالي المستخدمين: ${users.length}${filtered.length !== users.length ? ` (يظهر: ${filtered.length})` : ''}`
+            : `${users.length} total users${filtered.length !== users.length ? ` (showing: ${filtered.length})` : ''}`
+        }
+        icon={Users}
+        actions={
+          <button type="button" className="btn btn-primary" onClick={() => setModal(true)}>
+            <UserPlus className="h-4 w-4" />
+            <span>{t('addUser')}</span>
+          </button>
+        }
+      />
+
+      {/* Role Summary Filter Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          icon={Users}
+          tone="indigo"
+          label={isRtl ? 'إجمالي المستخدمين' : 'Total Users'}
+          value={users.length}
+          active={!roleFilter}
+          onClick={() => setRoleFilter('')}
+        />
+        <StatCard
+          icon={GraduationCap}
+          tone="emerald"
+          label={t('totalStudents')}
+          value={users.filter((u) => u.role === 'student').length}
+          active={roleFilter === 'student'}
+          onClick={() => setRoleFilter((p) => (p === 'student' ? '' : 'student'))}
+        />
+        <StatCard
+          icon={UserCheck}
+          tone="blue"
+          label={t('totalTeachers')}
+          value={users.filter((u) => u.role === 'teacher').length}
+          active={roleFilter === 'teacher'}
+          onClick={() => setRoleFilter((p) => (p === 'teacher' ? '' : 'teacher'))}
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="rose"
+          label={isRtl ? 'المسؤولون' : 'Admins'}
+          value={users.filter((u) => u.role === 'admin').length}
+          active={roleFilter === 'admin'}
+          onClick={() => setRoleFilter((p) => (p === 'admin' ? '' : 'admin'))}
+        />
       </div>
 
-      {/* Search & filter */}
-      <div style={{display:'flex',gap:12,marginBottom:20,flexWrap:'wrap'}}>
-        <div className="search-bar" style={{flex:1,minWidth:200}}>
-          <span className="search-icon">🔍</span>
-          <input
-            className="form-control"
-            placeholder={locale === 'ar' ? 'البحث بالاسم أو البريد الإلكتروني...' : 'Search by name or email...'}
+      {/* Search & Filter */}
+      <div className="card !p-4">
+        <div className="flex flex-col sm:flex-row gap-3">
+          <SearchInput
+            className="flex-1"
+            placeholder={isRtl ? 'البحث بالاسم أو البريد الإلكتروني...' : 'Search by name or email...'}
             value={search}
-            onChange={e => setSearch(e.target.value)}
-            style={{paddingLeft:36}}
+            onChange={setSearch}
+          />
+          <select
+            className="form-control sm:w-48"
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value)}
+          >
+            <option value="">{t('roleFilter')}</option>
+            <option value="student">{isRtl ? 'طالب' : 'Student'}</option>
+            <option value="teacher">{isRtl ? 'مشرف أكاديمي' : 'Teacher'}</option>
+            <option value="admin">{isRtl ? 'مدير النظام' : 'Admin'}</option>
+          </select>
+        </div>
+      </div>
+
+      {loading ? (
+        <PageLoader />
+      ) : filtered.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            icon={Users}
+            title={isRtl ? 'لم يتم العثور على مستخدمين.' : 'No users found.'}
           />
         </div>
-        <select className="form-control" style={{width:180}} value={roleFilter}
-          onChange={e => setRoleFilter(e.target.value)}>
-          <option value="">{t('roleFilter')}</option>
-          <option value="student">{locale === 'ar' ? 'طالب' : 'Student'}</option>
-          <option value="teacher">{locale === 'ar' ? 'مشرف أكاديمي' : 'Teacher'}</option>
-          <option value="admin">{locale === 'ar' ? 'مدير النظام' : 'Admin'}</option>
-        </select>
-      </div>
-
-      {loading ? <div className="flex-center" style={{height:200}}><div className="spinner" /></div> : (
-        <div className="table-wrapper card" style={{padding:0}}>
-          <table>
-            <thead>
-              <tr>
-                <th>{locale === 'ar' ? 'الاسم' : 'Name'}</th>
-                <th>{t('emailLabel')}</th>
-                <th>{locale === 'ar' ? 'الدور' : 'Role'}</th>
-                <th>{locale === 'ar' ? 'الهاتف' : 'Phone'}</th>
-                <th>{locale === 'ar' ? 'الجنس' : 'Gender'}</th>
-                <th>{locale === 'ar' ? 'تاريخ الانضمام' : 'Joined'}</th>
-                <th>{t('actions')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0
-                ? <tr><td colSpan={7} style={{textAlign:'center',padding:'32px',color:'var(--text-muted)'}}>{locale === 'ar' ? 'لم يتم العثور على مستخدمين.' : 'No users found.'}</td></tr>
-                : filtered.map(u => (
+      ) : (
+        <>
+          {/* Desktop Table */}
+          <div className="hidden md:block table-wrapper shadow-[var(--shadow-sm)]">
+            <table>
+              <thead>
+                <tr>
+                  <th>{isRtl ? 'الاسم' : 'Name'}</th>
+                  <th>{t('emailLabel')}</th>
+                  <th>{isRtl ? 'الدور' : 'Role'}</th>
+                  <th>{isRtl ? 'الهاتف' : 'Phone'}</th>
+                  <th>{isRtl ? 'الجنس' : 'Gender'}</th>
+                  <th>{isRtl ? 'تاريخ الانضمام' : 'Joined'}</th>
+                  <th className="text-end">{t('actions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((u) => {
+                  const isSelf = currentUser && (currentUser._id === u._id || currentUser.id === u._id);
+                  return (
                   <tr key={u._id}>
-                    <td style={{fontWeight:600,fontSize:'0.875rem'}}>{u.name}</td>
-                    <td className="text-sm">
-                      <div>{u.email}</div>
-                    </td>
                     <td>
-                      <span className={`badge badge-${u.role==='admin'?'error':u.role==='teacher'?'info':'success'}`}>
-                        {u.role === 'admin' ? t('roleAdmin') : u.role === 'teacher' ? t('roleTeacher') : t('roleStudent')}
-                      </span>
+                      <div className="flex items-center gap-3 min-w-[180px]">
+                        <div className="h-9 w-9 rounded-xl bg-[var(--accent-dim)] text-[var(--accent-text)] flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden">
+                          {u.profileImage ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img src={u.profileImage} alt={u.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                          ) : (
+                            u.name?.charAt(0).toUpperCase() || '?'
+                          )}
+                        </div>
+                        <span className="font-semibold text-[var(--text-primary)]">{u.name}</span>
+                      </div>
                     </td>
-                    <td className="text-sm text-muted">{u.phone || '—'}</td>
-                    <td className="text-sm text-muted">
+                    <td className="text-sm text-[var(--text-secondary)]">{u.email}</td>
+                    <td>{roleBadge(u.role)}</td>
+                    <td className="text-sm text-[var(--text-muted)] tabular-nums">{u.phone || '—'}</td>
+                    <td className="text-sm text-[var(--text-muted)]">
                       {u.gender === 'male' ? t('genderMale') : u.gender === 'female' ? t('genderFemale') : u.gender || '—'}
                     </td>
-                    <td className="text-xs text-muted">{new Date(u.createdAt).toLocaleDateString()}</td>
+                    <td className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {new Date(u.createdAt).toLocaleDateString(isRtl ? 'ar-EG' : 'en-US')}
+                    </td>
                     <td>
-                      <button className="btn btn-secondary btn-sm" onClick={() => openTokenModal(u)} style={{ marginRight: 8, marginLeft: 8 }}>
-                        {locale === 'ar' ? '🔑 الرمز' : '🔑 Token'}
-                      </button>
-                      <button className="btn btn-danger btn-sm" onClick={() => handleDelete(u._id, u.name)} disabled={deleting === u._id}>
-                        {deleting === u._id ? '...' : '🗑️'}
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openTokenModal(u)}
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>{isRtl ? 'الرمز' : 'Token'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm btn-icon"
+                          onClick={() => setConfirmDeleteUser(u)}
+                          disabled={deleting === u._id || isSelf}
+                          title={isSelf ? (isRtl ? 'لا يمكنك حذف حسابك الحالي' : 'Cannot delete your own account') : t('delete')}
+                          aria-label={t('delete')}
+                        >
+                          {deleting === u._id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Create Modal */}
-      {modal && (
-        <div className="modal-overlay" onClick={() => setModal(false)}>
-          <div className="modal" onClick={e=>e.stopPropagation()}>
-            <div className="modal-header">
-              <h4>{locale === 'ar' ? 'إنشاء مستخدم جديد' : 'Create New User'}</h4>
-              <button onClick={() => setModal(false)} className="btn btn-icon btn-secondary">✕</button>
-            </div>
-            <form onSubmit={handleCreate}>
-              <div className="modal-body">
-                <div className="grid grid-2" style={{gap:12}}>
-                  {[
-                    [locale === 'ar' ? 'الاسم الكامل' : 'Full Name', 'name', 'text'],
-                    [locale === 'ar' ? 'البريد الإلكتروني' : 'Email', 'email', 'email'],
-                    [locale === 'ar' ? 'رقم الهاتف' : 'Phone', 'phone', 'tel']
-                  ].map(([l, k, t]) => (
-                    <div key={k} className="form-group" style={{ marginBottom: 12 }}>
-                      <label className="form-label">{l}</label>
-                      <input
-                        className="form-control"
-                        type={t}
-                        value={form[k]}
-                        placeholder={k === 'phone' ? '07XXXXXXXXX' : ''}
-                        onChange={e => {
-                          let val = e.target.value;
-                          if (k === 'phone') {
-                            const arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-                            for (let i = 0; i < 10; i++) {
-                              val = val.replace(new RegExp(arabicDigits[i], 'g'), i);
-                            }
-                            val = val.replace(/[^0-9]/g, '');
-                          }
-                          setForm(p => ({ ...p, [k]: val }));
-                        }}
-                        required={k !== 'phone'}
-                      />
-                    </div>
-                  ))}
-                  <div className="form-group" style={{ marginBottom: 12 }}>
-                    <label className="form-label">{locale === 'ar' ? 'كلمة المرور' : 'Password'}</label>
-                    <div className="password-input-container">
-                      <input className="form-control" type={showCreatePassword ? 'text' : 'password'} value={form.password} onChange={set('password')} required placeholder="••••••••" />
-                      <button
-                        type="button"
-                        className="password-toggle-btn"
-                        onClick={() => setShowCreatePassword(!showCreatePassword)}
-                        aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showCreatePassword ? (
-                          <svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
-                        ) : (
-                          <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="form-group" style={{marginBottom:12}}>
-                    <label className="form-label">{locale === 'ar' ? 'الدور' : 'Role'}</label>
-                    <select className="form-control" value={form.role} onChange={set('role')}>
-                      <option value="student">{locale === 'ar' ? 'طالب' : 'Student'}</option>
-                      <option value="teacher">{locale === 'ar' ? 'مشرف أكاديمي' : 'Teacher'}</option>
-                      <option value="admin">{locale === 'ar' ? 'مدير النظام' : 'Admin'}</option>
-                    </select>
-                  </div>
-                  <div className="form-group" style={{marginBottom:12}}>
-                    <label className="form-label">{locale === 'ar' ? 'الجنس' : 'Gender'}</label>
-                    <select className="form-control" value={form.gender} onChange={set('gender')}>
-                      <option value="">{locale === 'ar' ? 'اختر' : 'Select'}</option>
-                      <option value="male">{locale === 'ar' ? 'ذكر' : 'Male'}</option>
-                      <option value="female">{locale === 'ar' ? 'أنثى' : 'Female'}</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setModal(false)}>
-                  {locale === 'ar' ? 'إلغاء' : 'Cancel'}
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving
-                    ? (locale === 'ar' ? 'جاري الإنشاء...' : 'Creating...')
-                    : (locale === 'ar' ? 'إنشاء المستخدم' : 'Create User')}
-                </button>
-              </div>
-            </form>
+                );})}
+              </tbody>
+            </table>
           </div>
-        </div>
-      )}
 
-      {/* Token Modal */}
-      {tokenModal && selectedUser && (
-        <div className="modal-overlay" onClick={() => setTokenModal(false)}>
-          <div className="modal" onClick={e=>e.stopPropagation()} style={{ maxWidth: 480 }}>
-            <div className="modal-header">
-              <h4>🔑 Password Reset Token</h4>
-              <button onClick={() => setTokenModal(false)} className="btn btn-icon btn-secondary">✕</button>
-            </div>
-            <div className="modal-body">
-              <div style={{ marginBottom: 16 }}>
-                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>User</p>
-                <strong style={{ fontSize: '1rem' }}>{selectedUser.name}</strong>
-                <span className="text-sm text-muted" style={{ marginLeft: 8 }}>({selectedUser.email})</span>
-              </div>
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {filtered.map((u) => {
+              const isSelf = currentUser && (currentUser._id === u._id || currentUser.id === u._id);
+              return (
+              <div key={u._id} className="card !p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[var(--text-primary)] truncate">{u.name}</p>
+                    <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">{u.email}</p>
+                  </div>
+                  {roleBadge(u.role)}
+                </div>
 
-              {activeToken ? (
-                <div style={{ background: 'var(--bg-hover)', padding: 16, borderRadius: 'var(--radius)', border: '1px solid var(--border)', marginBottom: 20 }}>
-                  <p className="text-xs text-muted" style={{ marginTop: 0, marginBottom: 8 }}>ACTIVE RESET TOKEN</p>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                    <code style={{ fontSize: '0.9rem', color: 'var(--accent)', background: 'rgba(0,0,0,0.2)', padding: '6px 10px', borderRadius: 4, flex: 1, wordBreak: 'break-all', userSelect: 'all' }}>
-                      {activeToken}
-                    </code>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-light)] text-xs text-[var(--text-muted)]">
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums">{u.phone || '—'}</span>
+                    <span>•</span>
+                    <span>{u.gender === 'male' ? t('genderMale') : u.gender === 'female' ? t('genderFemale') : u.gender || '—'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openTokenModal(u)}>
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>{isRtl ? 'الرمز' : 'Token'}</span>
+                    </button>
                     <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        navigator.clipboard.writeText(activeToken);
-                        toast.success('Token copied!');
-                      }}
+                      type="button"
+                      className="btn btn-danger btn-sm btn-icon"
+                      onClick={() => setConfirmDeleteUser(u)}
+                      disabled={deleting === u._id || isSelf}
+                      title={isSelf ? (isRtl ? 'لا يمكنك حذف حسابك الحالي' : 'Cannot delete your own account') : t('delete')}
                     >
-                      📋 Copy
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <p className="text-xs text-muted" style={{ margin: 0 }}>
-                    Expires: {new Date(activeTokenExpiry).toLocaleString()}
-                    {new Date(activeTokenExpiry) < new Date() ? ' (EXPIRED)' : ''}
-                  </p>
                 </div>
-              ) : (
-                <div className="alert alert-info" style={{ marginBottom: 20 }}>
-                  No active reset token found for this user.
-                </div>
-              )}
+              </div>
+            );})}
+          </div>
+        </>
+      )}
 
-              <p className="text-sm text-muted" style={{ marginBottom: 20 }}>
-                Generate a new reset token so this user can reset their password. You can share this token with them directly.
-              </p>
+      {/* Create User Modal */}
+      <Modal
+        open={modal}
+        onClose={() => setModal(false)}
+        title={isRtl ? 'إنشاء مستخدم جديد' : 'Create New User'}
+        icon={UserPlus}
+        size="md"
+      >
+        <form onSubmit={handleCreate} className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4">
+            <div className="form-group">
+              <label className="form-label">{isRtl ? 'الاسم الكامل' : 'Full Name'}</label>
+              <input
+                className="form-control"
+                type="text"
+                value={form.name}
+                onChange={set('name')}
+                required
+              />
             </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setTokenModal(false)}>Close</button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleGenerateToken}
-                disabled={generatingToken}
-              >
-                {generatingToken ? 'Generating...' : '⚡ Generate Token'}
-              </button>
+
+            <div className="form-group">
+              <label className="form-label">{isRtl ? 'البريد الإلكتروني' : 'Email'}</label>
+              <input
+                className="form-control"
+                type="email"
+                value={form.email}
+                onChange={set('email')}
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">{isRtl ? 'رقم الهاتف' : 'Phone'}</label>
+              <input
+                className="form-control"
+                type="tel"
+                value={form.phone}
+                placeholder="07XXXXXXXXX"
+                onChange={(e) => {
+                  const val = normalizePhoneDigits(e.target.value);
+                  setForm((p) => ({ ...p, phone: val }));
+                }}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">{isRtl ? 'كلمة المرور' : 'Password'}</label>
+              <div className="password-input-container">
+                <input
+                  className="form-control"
+                  type={showCreatePassword ? 'text' : 'password'}
+                  value={form.password}
+                  onChange={set('password')}
+                  required
+                  placeholder="••••••••"
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowCreatePassword(!showCreatePassword)}
+                  aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                >
+                  {showCreatePassword ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">{isRtl ? 'الدور' : 'Role'}</label>
+              <select className="form-control" value={form.role} onChange={set('role')}>
+                <option value="student">{isRtl ? 'طالب' : 'Student'}</option>
+                <option value="teacher">{isRtl ? 'مشرف أكاديمي' : 'Teacher'}</option>
+                <option value="admin">{isRtl ? 'مدير النظام' : 'Admin'}</option>
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">{isRtl ? 'الجنس' : 'Gender'}</label>
+              <select className="form-control" value={form.gender} onChange={set('gender')}>
+                <option value="">{isRtl ? 'اختر' : 'Select'}</option>
+                <option value="male">{isRtl ? 'ذكر' : 'Male'}</option>
+                <option value="female">{isRtl ? 'أنثى' : 'Female'}</option>
+              </select>
             </div>
           </div>
-        </div>
-      )}
+
+          <div className="flex justify-end gap-2.5 pt-4 border-t border-[var(--border-light)]">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setModal(false)}>
+              {isRtl ? 'إلغاء' : 'Cancel'}
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              <span>
+                {saving
+                  ? (isRtl ? 'جاري الإنشاء...' : 'Creating...')
+                  : (isRtl ? 'إنشاء المستخدم' : 'Create User')}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Password Reset Token Modal */}
+      <Modal
+        open={tokenModal && !!selectedUser}
+        onClose={() => setTokenModal(false)}
+        title={t('generateToken')}
+        icon={KeyRound}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTokenModal(false)}>
+              {isRtl ? 'إغلاق' : 'Close'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleGenerateToken}
+              disabled={generatingToken}
+            >
+              {generatingToken ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+              <span>
+                {generatingToken
+                  ? (isRtl ? 'جاري التوليد...' : 'Generating...')
+                  : (isRtl ? 'توليد الرمز' : 'Generate Token')}
+              </span>
+            </button>
+          </>
+        }
+      >
+        {selectedUser && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[var(--border-light)] bg-[var(--bg-subtle)] p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {isRtl ? 'المستخدم' : 'User'}
+              </p>
+              <p className="font-bold text-[var(--text-primary)] mt-0.5">{selectedUser.name}</p>
+              <p className="text-xs text-[var(--text-muted)]">{selectedUser.email}</p>
+            </div>
+
+            {activeToken ? (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  {t('generatedTokenLabel')}
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 rounded-lg bg-slate-950/15 dark:bg-slate-950/60 px-3 py-2 font-mono text-xs text-[var(--accent-text)] break-all select-all">
+                    {activeToken}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm shrink-0"
+                    onClick={() => {
+                      navigator.clipboard.writeText(activeToken);
+                      toast.success(isRtl ? 'تم نسخ الرمز!' : 'Token copied!');
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>{t('copyToken')}</span>
+                  </button>
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {isRtl ? 'ينتهي في: ' : 'Expires: '}
+                  {new Date(activeTokenExpiry).toLocaleString(isRtl ? 'ar-EG' : 'en-US')}
+                  {new Date(activeTokenExpiry) < new Date() ? (isRtl ? ' (منتهي الصلاحية)' : ' (EXPIRED)') : ''}
+                </p>
+              </div>
+            ) : (
+              <div className="alert alert-info">
+                <Info className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  {isRtl ? 'لا يوجد رمز إعادة تعيين نشط لهذا المستخدم حالياً.' : 'No active reset token found for this user.'}
+                </span>
+              </div>
+            )}
+
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              {t('tokenHelp')}
+            </p>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete User Confirm */}
+      <ConfirmDialog
+        open={!!confirmDeleteUser}
+        onClose={() => setConfirmDeleteUser(null)}
+        onConfirm={confirmDelete}
+        loading={!!deleting}
+        title={isRtl ? 'تأكيد حذف المستخدم' : 'Confirm User Deletion'}
+        message={
+          confirmDeleteUser
+            ? isRtl
+              ? `هل أنت متأكد من حذف المستخدم "${confirmDeleteUser.name}" وكل بياناته نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`
+              : `Permanently delete "${confirmDeleteUser.name}" and all their data? This cannot be undone.`
+            : ''
+        }
+        confirmText={t('delete')}
+        cancelText={t('cancel')}
+      />
     </div>
   );
 }

@@ -6,10 +6,29 @@ import LocationPicker from '@/components/LocationPicker';
 import { useTranslation } from '@/context/LanguageContext';
 import toast from 'react-hot-toast';
 import ImageCropperModal from '@/components/ImageCropperModal';
+import PageHeader from '@/components/ui/PageHeader';
+import Modal from '@/components/ui/Modal';
+import { PageLoader } from '@/components/ui/LoadingState';
+import { TIME_SLOTS, TRAINING_DAYS, getTrainingMonthKey, normalizePhoneDigits } from '@/utils/trainingFormat';
+import {
+  User,
+  GraduationCap,
+  MapPin,
+  Lock,
+  Camera,
+  Eye,
+  EyeOff,
+  Clock,
+  FileText,
+  Plus,
+  Save,
+  Loader2,
+} from 'lucide-react';
 
 export default function StudentProfile() {
   const { user, updateUser } = useAuth();
   const { locale, t } = useTranslation();
+  const isRtl = locale === 'ar';
   const [student, setStudent] = useState(null);
   const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -33,12 +52,11 @@ export default function StudentProfile() {
         const [sRes, lRes, lockRes] = await Promise.all([
           api.students.my(),
           api.locations.list(),
-          api.students.getLockStudentEdits().catch(() => ({ lockStudentEdits: false }))
+          api.students.getLockStudentEdits().catch(() => ({ lockStudentEdits: false })),
         ]);
         const s = sRes.student;
         setStudent(s);
-        
-        // Sort locations alphabetically by name to match the locations page
+
         const sorted = (lRes.locations || []).sort((a, b) =>
           (a.name || '').localeCompare(b.name || '', locale === 'ar' ? 'ar' : 'en', { sensitivity: 'accent' })
         );
@@ -54,20 +72,26 @@ export default function StudentProfile() {
           confirmPassword: '',
         });
         setStudentForm({
-          university: 'جامعة الحدباء', pharmacyName: s.pharmacyName || '',
+          university: 'جامعة الحدباء',
+          pharmacyName: s.pharmacyName || '',
           pharmacyNotes: s.pharmacyNotes || '',
           startDate: s.startDate ? s.startDate.split('T')[0] : '',
           endDate: s.endDate ? s.endDate.split('T')[0] : '',
-          locationId: s.locationId?._id || '', latitude: s.latitude, longitude: s.longitude,
+          locationId: s.locationId?._id || '',
+          latitude: s.latitude,
+          longitude: s.longitude,
           attendanceStart: s.attendanceStart || '',
           attendanceEnd: s.attendanceEnd || '',
           trainingDays: Array.isArray(s.trainingDays) ? s.trainingDays : [],
         });
       } catch {
         toast.error(locale === 'ar' ? 'فشل تحميل الملف الشخصي' : 'Failed to load profile');
-      } finally { setLoading(false); }
+      } finally {
+        setLoading(false);
+      }
     }
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCreateLocation = async (e) => {
@@ -87,11 +111,12 @@ export default function StudentProfile() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to create location');
+      if (!res.ok) throw new Error(data.error || data.message || 'Failed to create location');
 
       const newLoc = data.location;
-      setLocations(prev => [...prev, newLoc]);
-      setStudentForm(prev => ({ ...prev, locationId: newLoc.id || newLoc._id }));
+      const newLocId = newLoc.id || newLoc._id;
+      setLocations((prev) => (prev.some((l) => (l.id || l._id) === newLocId) ? prev : [...prev, newLoc]));
+      setStudentForm((prev) => ({ ...prev, locationId: newLocId }));
       setNewLocationModal(false);
       setNewLocForm({ name: '', city: '', region: '' });
       toast.success(locale === 'ar' ? 'تم إنشاء موقع الصيدلية وتحديده بنجاح!' : 'Location created and selected!');
@@ -114,43 +139,23 @@ export default function StudentProfile() {
   };
 
   const handleMapChange = ({ lat, lng }) => {
-    setStudentForm(p => ({ ...p, latitude: lat, longitude: lng }));
+    setStudentForm((p) => ({ ...p, latitude: lat, longitude: lng }));
   };
 
   const getTrainingMonthValue = () => {
-    if (!studentForm.startDate) return '';
-    if (studentForm.startDate.includes('-07-') || studentForm.startDate.endsWith('-07-01')) return 'july';
-    if (studentForm.startDate.includes('-08-') || studentForm.startDate.endsWith('-08-01')) return 'august';
-    try {
-      const date = new Date(studentForm.startDate);
-      const month = date.getMonth();
-      if (month === 6) return 'july';
-      if (month === 7) return 'august';
-    } catch {}
-    return '';
+    const key = getTrainingMonthKey(studentForm.startDate);
+    return key === 'july' || key === 'august' ? key : '';
   };
 
   const handleTrainingMonthChange = (e) => {
     const val = e.target.value;
     const year = studentForm.startDate ? new Date(studentForm.startDate).getFullYear() : 2026;
     if (val === 'july') {
-      setStudentForm(p => ({
-        ...p,
-        startDate: `${year}-07-01`,
-        endDate: `${year}-07-31`
-      }));
+      setStudentForm((p) => ({ ...p, startDate: `${year}-07-01`, endDate: `${year}-07-31` }));
     } else if (val === 'august') {
-      setStudentForm(p => ({
-        ...p,
-        startDate: `${year}-08-01`,
-        endDate: `${year}-08-31`
-      }));
+      setStudentForm((p) => ({ ...p, startDate: `${year}-08-01`, endDate: `${year}-08-31` }));
     } else {
-      setStudentForm(p => ({
-        ...p,
-        startDate: '',
-        endDate: ''
-      }));
+      setStudentForm((p) => ({ ...p, startDate: '', endDate: '' }));
     }
   };
 
@@ -176,379 +181,439 @@ export default function StudentProfile() {
       await api.users.update(user._id, userUpdatePayload);
       await api.students.update(student._id, finalStudentForm);
       updateUser(userUpdatePayload);
-      setUserForm(p => ({ ...p, password: '', confirmPassword: '' }));
+      setUserForm((p) => ({ ...p, password: '', confirmPassword: '' }));
       toast.success(locale === 'ar' ? 'تم تحديث الملف الشخصي بنجاح!' : 'Profile updated successfully!');
-    } catch (err) { toast.error(err.message); }
-    finally { setSaving(false); }
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  if (loading) return <div className="flex-center" style={{height:300}}><div className="spinner" /></div>;
+  if (loading) return <PageLoader />;
+
+  const getTimeIndex = (val) => TIME_SLOTS.findIndex((ts) => ts.value === val);
 
   return (
     <div>
-      <div className="page-header">
-        <h1>{t('myProfile')}</h1>
-        <p className="text-muted">{locale === 'ar' ? 'تحديث معلوماتك الشخصية والتدريبية' : 'Update your personal and training information'}</p>
-      </div>
+      <PageHeader
+        title={t('myProfile')}
+        description={isRtl ? 'تحديث معلوماتك الشخصية والتدريبية وموقع الصيدلية' : 'Update your personal, training, and pharmacy GPS details'}
+        icon={User}
+      />
 
-      <form onSubmit={handleSave}>
-        <div className="grid grid-2" style={{ gap: 24 }}>
+      <form onSubmit={handleSave} className="space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Personal Info */}
           <div className="card">
-            <div className="card-header"><h4 className="card-title">👤 {t('personalInfo')}</h4></div>
-
-            {/* Avatar upload */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24 }}>
-              <div style={{ width: 80, height: 80, borderRadius: '50%', overflow: 'hidden', background: 'var(--accent-dim)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.8rem', color: 'var(--accent)', border: '2px solid var(--border)', cursor: 'pointer', flexShrink: 0 }}
-                onClick={() => fileRef.current.click()}>
-                {userForm.profileImage
-                  ? <img src={userForm.profileImage} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  : user?.name?.charAt(0).toUpperCase()}
+            <div className="card-header">
+              <div className="flex items-center gap-2.5">
+                <User className="h-4.5 w-4.5 text-[var(--accent)]" />
+                <h4 className="card-title">{t('personalInfo')}</h4>
               </div>
-              <div>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => fileRef.current.click()}>{t('changePhoto')}</button>
-                <p className="text-xs text-muted" style={{ marginTop: 6 }}>{t('photoHint')}</p>
-              </div>
-              <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageUpload} />
             </div>
 
-            {[
-              { label: t('fullNameLabel'), key: 'name', type: 'text', placeholder: locale === 'ar' ? 'الاسم الكامل' : 'Your full name' },
-              { label: t('emailLabel'), key: 'email', type: 'email', placeholder: 'your.email@example.com' },
-              {label: t('phoneLabel'), key: 'phone', type: 'tel', placeholder: '07XXXXXXXXX'},
-              { label: locale === 'ar' ? 'كلمة المرور الجديدة (اتركها فارغة للاحتفاظ بالحالية)' : 'New Password (leave blank to keep current)', key: 'password', type: 'password', placeholder: '••••••••' },
-              { label: t('confirmPasswordLabel'), key: 'confirmPassword', type: 'password', placeholder: '••••••••' },
-            ].map(({ label, key, type, placeholder }) => {
-              const isPasswordType = key === 'password' || key === 'confirmPassword';
-              const isShowing = key === 'password' ? showPassword : showConfirmPassword;
-              const toggleShow = key === 'password' ? () => setShowPassword(!showPassword) : () => setShowConfirmPassword(!showConfirmPassword);
+            {/* Avatar Upload */}
+            <div className="flex flex-wrap items-center gap-4 pb-5 mb-5 border-b border-[var(--border-light)]">
+              <button
+                type="button"
+                onClick={() => fileRef.current.click()}
+                className="group relative h-20 w-20 rounded-full overflow-hidden bg-[var(--accent-dim)] text-[var(--accent)] flex items-center justify-center text-2xl font-extrabold border-2 border-[var(--border)] hover:border-[var(--accent)] transition-colors shrink-0"
+              >
+                {userForm.profileImage ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img src={userForm.profileImage} alt={userForm.name} className="h-full w-full object-cover" />
+                ) : (
+                  user?.name?.charAt(0).toUpperCase()
+                )}
+                <span className="absolute inset-0 bg-slate-950/45 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                  <Camera className="h-5 w-5" />
+                </span>
+              </button>
+              <div>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => fileRef.current.click()}>
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>{t('changePhoto')}</span>
+                </button>
+                <p className="mt-1.5 text-xs text-[var(--text-muted)]">{t('photoHint')}</p>
+              </div>
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
+            </div>
 
-              return (
-                <div key={key} className="form-group">
-                  <label className="form-label">{label}</label>
-                  {isPasswordType ? (
-                    <div className="password-input-container">
-                      <input className="form-control" type={isShowing ? 'text' : 'password'} placeholder={placeholder} value={userForm[key] || ''}
-                        onChange={e => setUserForm(p => ({ ...p, [key]: e.target.value }))} />
-                      <button
-                        type="button"
-                        className="password-toggle-btn"
-                        onClick={toggleShow}
-                        aria-label={isShowing ? 'Hide password' : 'Show password'}
-                      >
-                        {isShowing ? (
-                          <svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
-                        ) : (
-                          <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    <input className="form-control" type={type} placeholder={placeholder} value={userForm[key] || ''}
-                      onChange={e => {
-                        let val = e.target.value;
-                        if (key === 'phone') {
-                          const arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-                          for (let i = 0; i < 10; i++) {
-                            val = val.replace(new RegExp(arabicDigits[i], 'g'), i);
-                          }
-                          val = val.replace(/[^0-9]/g, '');
-                        }
-                        setUserForm(p => ({ ...p, [key]: val }));
-                      }} />
-                  )}
+            <div className="flex flex-col gap-5">
+              <div className="form-group">
+                <label className="form-label">{t('fullNameLabel')}</label>
+                <input
+                  className="form-control"
+                  type="text"
+                  placeholder={isRtl ? 'الاسم الكامل' : 'Your full name'}
+                  value={userForm.name || ''}
+                  onChange={(e) => setUserForm((p) => ({ ...p, name: e.target.value }))}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="form-group">
+                  <label className="form-label">{t('emailLabel')}</label>
+                  <input
+                    className="form-control"
+                    type="email"
+                    placeholder="your.email@example.com"
+                    value={userForm.email || ''}
+                    onChange={(e) => setUserForm((p) => ({ ...p, email: e.target.value }))}
+                  />
                 </div>
-              );
-            })}
+                <div className="form-group">
+                  <label className="form-label">{t('phoneLabel')}</label>
+                  <input
+                    className="form-control"
+                    type="tel"
+                    placeholder="07XXXXXXXXX"
+                    value={userForm.phone || ''}
+                    onChange={(e) => {
+                      const val = normalizePhoneDigits(e.target.value);
+                      setUserForm((p) => ({ ...p, phone: val }));
+                    }}
+                  />
+                </div>
+              </div>
 
-            <div className="form-group">
-              <label className="form-label">{t('genderLabel')}</label>
-              <select className="form-control" value={userForm.gender} onChange={e => setUserForm(p => ({ ...p, gender: e.target.value }))}>
-                <option value="">{locale === 'ar' ? 'اختر الجنس' : 'Select'}</option>
-                <option value="male">{t('genderMale')}</option>
-                <option value="female">{t('genderFemale')}</option>
-              </select>
+              <div className="form-group">
+                <label className="form-label">{t('genderLabel')}</label>
+                <select
+                  className="form-control"
+                  value={userForm.gender}
+                  onChange={(e) => setUserForm((p) => ({ ...p, gender: e.target.value }))}
+                >
+                  <option value="">{isRtl ? 'اختر الجنس' : 'Select'}</option>
+                  <option value="male">{t('genderMale')}</option>
+                  <option value="female">{t('genderFemale')}</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="form-group">
+                  <label className="form-label">
+                    {isRtl ? 'كلمة المرور الجديدة (اتركها فارغة للاحتفاظ بالحالية)' : 'New Password (optional)'}
+                  </label>
+                  <div className="password-input-container">
+                    <input
+                      className="form-control"
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="••••••••"
+                      value={userForm.password || ''}
+                      onChange={(e) => setUserForm((p) => ({ ...p, password: e.target.value }))}
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle-btn"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">{t('confirmPasswordLabel')}</label>
+                  <div className="password-input-container">
+                    <input
+                      className="form-control"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      placeholder="••••••••"
+                      value={userForm.confirmPassword || ''}
+                      onChange={(e) => setUserForm((p) => ({ ...p, confirmPassword: e.target.value }))}
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle-btn"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showConfirmPassword ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
           {/* Training Info */}
           <div className="card">
-            <div className="card-header"><h4 className="card-title">🎓 {t('trainingInfo')}</h4></div>
-            
+            <div className="card-header">
+              <div className="flex items-center gap-2.5">
+                <GraduationCap className="h-4.5 w-4.5 text-[var(--accent)]" />
+                <h4 className="card-title">{t('trainingInfo')}</h4>
+              </div>
+            </div>
+
             {isLocked && (
-              <div style={{
-                marginBottom: 16,
-                padding: '10px 14px',
-                borderRadius: 'var(--radius-sm)',
-                border: '1px solid #fee2e2',
-                background: '#fef2f2',
-                color: '#ef4444',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8
-              }}>
-                <span>🔒</span>
-                <span>
-                  {locale === 'ar'
+              <div className="alert alert-error mb-5">
+                <Lock className="h-4 w-4 shrink-0 mt-0.5" />
+                <span className="font-semibold text-xs sm:text-sm">
+                  {isRtl
                     ? 'تم إيقاف تعديل بيانات التدريب من قبل الإدارة.'
                     : 'Editing training details is locked by the admin.'}
                 </span>
               </div>
             )}
 
-
-            
-            <div className="form-group">
-              <label className="form-label">{t('pharmacyNameLabel')}</label>
-              <input className="form-control" placeholder={locale === 'ar' ? 'مثال: صيدلية النور' : 'e.g. Al-Nour Pharmacy'} value={studentForm.pharmacyName}
-                onChange={e => setStudentForm(p => ({ ...p, pharmacyName: e.target.value }))} disabled={isLocked} />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">{locale === 'ar' ? 'شهر التدريب' : 'Month of Training'}</label>
-              <select
-                className="form-control"
-                value={getTrainingMonthValue()}
-                onChange={handleTrainingMonthChange}
-                disabled={isLocked}
-              >
-                <option value="">{locale === 'ar' ? 'اختر شهر التدريب...' : 'Select training month...'}</option>
-                <option value="july">{locale === 'ar' ? 'شهر السابع' : 'July'}</option>
-                <option value="august">{locale === 'ar' ? 'شهر الثامن' : 'August'}</option>
-              </select>
-            </div>
-
-            {/* Training Days */}
-            <div className="form-group">
-              <label className="form-label">
-                {locale === 'ar' ? 'أيام التدريب' : 'Training Days'}
-              </label>
-              {(() => {
-                const allDays = [
-                  { key: 'sunday',    ar: 'الأحد',     en: 'Sun' },
-                  { key: 'monday',    ar: 'الاثنين',   en: 'Mon' },
-                  { key: 'tuesday',   ar: 'الثلاثاء',  en: 'Tue' },
-                  { key: 'wednesday', ar: 'الأربعاء',  en: 'Wed' },
-                  { key: 'thursday',  ar: 'الخميس',    en: 'Thu' },
-                  { key: 'friday',    ar: 'الجمعة',    en: 'Fri' },
-                  { key: 'saturday',  ar: 'السبت',     en: 'Sat' },
-                ];
-                const toggle = (key) => {
-                  setStudentForm(p => ({
-                    ...p,
-                    trainingDays: p.trainingDays.includes(key)
-                      ? p.trainingDays.filter(d => d !== key)
-                      : [...p.trainingDays, key],
-                  }));
-                };
-                return (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-                    {allDays.map(({ key, ar, en }) => {
-                      const selected = studentForm.trainingDays.includes(key);
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          disabled={isLocked}
-                          onClick={() => toggle(key)}
-                          style={{
-                            padding: '7px 16px',
-                            borderRadius: 22,
-                            border: `2px solid ${selected ? 'var(--accent)' : 'var(--border)'}`,
-                            background: selected ? 'var(--accent-dim)' : 'transparent',
-                            color: selected ? 'var(--accent)' : 'var(--text-muted)',
-                            fontWeight: selected ? 700 : 400,
-                            fontSize: '0.86rem',
-                            cursor: isLocked ? 'not-allowed' : 'pointer',
-                            transition: 'all 0.18s ease',
-                            opacity: isLocked ? 0.6 : 1,
-                          }}
-                        >
-                          {locale === 'ar' ? ar : en}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Attendance Time */}
-            {(() => {
-              const timeSlots = [
-                { value: '07:00', label: '7:00 صباحًا' },
-                { value: '08:00', label: '8:00 صباحًا' },
-                { value: '09:00', label: '9:00 صباحًا' },
-                { value: '10:00', label: '10:00 صباحًا' },
-                { value: '11:00', label: '11:00 صباحًا' },
-                { value: '12:00', label: '12:00 ظهرًا' },
-                { value: '13:00', label: '1:00 مساءً' },
-                { value: '14:00', label: '2:00 مساءً' },
-                { value: '15:00', label: '3:00 مساءً' },
-                { value: '16:00', label: '4:00 مساءً' },
-                { value: '17:00', label: '5:00 مساءً' },
-                { value: '18:00', label: '6:00 مساءً' },
-                { value: '19:00', label: '7:00 مساءً' },
-                { value: '20:00', label: '8:00 مساءً' },
-                { value: '21:00', label: '9:00 مساءً' },
-                { value: '22:00', label: '10:00 مساءً' },
-                { value: '23:00', label: '11:00 مساءً' },
-                { value: '00:00', label: '12:00 منتصف الليل' },
-              ];
-              const getIndex = (val) => timeSlots.findIndex(ts => ts.value === val);
-              return (
+            <div className="flex flex-col gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="form-group">
-                  <label className="form-label" style={{ display: 'block', marginBottom: 8 }}>
-                    🕐 {locale === 'ar' ? 'وقت التواجد في الصيدلية' : 'Pharmacy Attendance Hours'}
-                  </label>
-                  <div className="grid grid-2" style={{ gap: 12 }}>
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-                        {locale === 'ar' ? 'وقت بداية التواجد' : 'Start Time'}
-                      </label>
-                      <select
-                          className="form-control"
-                          value={studentForm.attendanceStart}
-                          disabled={isLocked}
-                          onChange={e => {
-                            const newStart = e.target.value;
-                            setStudentForm(p => ({
-                              ...p,
-                              attendanceStart: newStart,
-                              // clear end time if it is no longer strictly greater than the new start
-                              attendanceEnd: p.attendanceEnd && newStart && getIndex(p.attendanceEnd) <= getIndex(newStart) ? '' : p.attendanceEnd,
-                            }));
-                          }}
-                      >
-                        <option value="">{locale === 'ar' ? 'اختر وقت البداية' : 'Select start time'}</option>
-                        {timeSlots
-                          .filter(ts => !studentForm.attendanceEnd || ts.value !== studentForm.attendanceEnd)
-                          .map(ts => (
-                            <option key={ts.value} value={ts.value}>{ts.label}</option>
-                          ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-                        {locale === 'ar' ? 'وقت انتهاء التواجد' : 'End Time'}
-                      </label>
-                      <select
-                        className="form-control"
-                        value={studentForm.attendanceEnd}
+                  <label className="form-label">{t('pharmacyNameLabel')}</label>
+                  <input
+                    className="form-control"
+                    placeholder={isRtl ? 'مثال: صيدلية النور' : 'e.g. Al-Nour Pharmacy'}
+                    value={studentForm.pharmacyName}
+                    onChange={(e) => setStudentForm((p) => ({ ...p, pharmacyName: e.target.value }))}
+                    disabled={isLocked}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">{isRtl ? 'شهر التدريب' : 'Month of Training'}</label>
+                  <select
+                    className="form-control"
+                    value={getTrainingMonthValue()}
+                    onChange={handleTrainingMonthChange}
+                    disabled={isLocked}
+                  >
+                    <option value="">{isRtl ? 'اختر شهر التدريب...' : 'Select training month...'}</option>
+                    <option value="july">{isRtl ? 'شهر السابع' : 'July'}</option>
+                    <option value="august">{isRtl ? 'شهر الثامن' : 'August'}</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Training Days */}
+              <div className="form-group">
+                <label className="form-label block text-center">{isRtl ? 'أيام التدريب' : 'Training Days'}</label>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {TRAINING_DAYS.map(({ key, ar, en }) => {
+                    const selected = studentForm.trainingDays.includes(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
                         disabled={isLocked}
-                        onChange={e => setStudentForm(p => ({ ...p, attendanceEnd: e.target.value }))}
+                        onClick={() =>
+                          setStudentForm((p) => ({
+                            ...p,
+                            trainingDays: p.trainingDays.includes(key)
+                              ? p.trainingDays.filter((d) => d !== key)
+                              : [...p.trainingDays, key],
+                          }))
+                        }
+                        className={`rounded-full border px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition-all disabled:opacity-55 disabled:cursor-not-allowed ${
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--accent)] shadow-xs'
+                            : 'border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:border-[var(--text-muted)]'
+                        }`}
                       >
-                        <option value="">{locale === 'ar' ? 'اختر وقت الانتهاء' : 'Select end time'}</option>
-                        {timeSlots
-                          .filter(ts => {
-                            // Must be strictly greater than start time
-                            if (studentForm.attendanceStart && getIndex(ts.value) <= getIndex(studentForm.attendanceStart)) return false;
-                            return true;
-                          })
-                          .map(ts => (
-                            <option key={ts.value} value={ts.value}>{ts.label}</option>
-                          ))}
-                      </select>
-                    </div>
+                        {isRtl ? ar : en}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Attendance Hours */}
+              <div className="form-group">
+                <label className="form-label inline-flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>{isRtl ? 'وقت التواجد في الصيدلية' : 'Pharmacy Attendance Hours'}</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                      {isRtl ? 'وقت بداية التواجد' : 'Start Time'}
+                    </label>
+                    <select
+                      className="form-control"
+                      value={studentForm.attendanceStart}
+                      disabled={isLocked}
+                      onChange={(e) => {
+                        const newStart = e.target.value;
+                        setStudentForm((p) => ({
+                          ...p,
+                          attendanceStart: newStart,
+                          attendanceEnd:
+                            p.attendanceEnd && newStart && getTimeIndex(p.attendanceEnd) <= getTimeIndex(newStart)
+                              ? ''
+                              : p.attendanceEnd,
+                        }));
+                      }}
+                    >
+                      <option value="">{isRtl ? 'اختر وقت البداية' : 'Select start time'}</option>
+                      {TIME_SLOTS
+                        .filter((ts) => !studentForm.attendanceEnd || ts.value !== studentForm.attendanceEnd)
+                        .map((ts) => (
+                          <option key={ts.value} value={ts.value}>{isRtl ? ts.ar : ts.en}</option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                      {isRtl ? 'وقت انتهاء التواجد' : 'End Time'}
+                    </label>
+                    <select
+                      className="form-control"
+                      value={studentForm.attendanceEnd}
+                      disabled={isLocked}
+                      onChange={(e) => setStudentForm((p) => ({ ...p, attendanceEnd: e.target.value }))}
+                    >
+                      <option value="">{isRtl ? 'اختر وقت الانتهاء' : 'Select end time'}</option>
+                      {TIME_SLOTS
+                        .filter((ts) => {
+                          if (studentForm.attendanceStart && getTimeIndex(ts.value) <= getTimeIndex(studentForm.attendanceStart)) {
+                            return false;
+                          }
+                          return true;
+                        })
+                        .map((ts) => (
+                          <option key={ts.value} value={ts.value}>{isRtl ? ts.ar : ts.en}</option>
+                        ))}
+                    </select>
                   </div>
                 </div>
-              );
-            })()}
+              </div>
 
+              {/* Pharmacy Location */}
+              <div className="form-group">
+                <label className="form-label">{t('pharmacyLocationLabel')}</label>
+                <select
+                  className="form-control"
+                  value={studentForm.locationId}
+                  onChange={(e) => setStudentForm((p) => ({ ...p, locationId: e.target.value }))}
+                  disabled={isLocked}
+                >
+                  <option value="">{isRtl ? 'اختر الموقع...' : 'Select location...'}</option>
+                  {locations.map((l) => (
+                    <option key={l.id || l._id} value={l.id || l._id}>
+                      {l.city} — {l.name}
+                    </option>
+                  ))}
+                </select>
+                {!isLocked && (
+                  <div className="flex justify-end mt-2">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+                      onClick={() => setNewLocationModal(true)}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{t('cantFindLocationBtn')}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
-
-            <div className="form-group">
-              <label className="form-label">{t('pharmacyLocationLabel')}</label>
-              <select className="form-control" value={studentForm.locationId}
-                onChange={e => setStudentForm(p => ({ ...p, locationId: e.target.value }))} disabled={isLocked}>
-                <option value="">{locale === 'ar' ? 'اختر الموقع...' : 'Select location...'}</option>
-                {locations.map(l => (
-                  <option key={l.id || l._id} value={l.id || l._id}>
-                    {l.city} — {l.name}
-                  </option>
-                ))}
-              </select>
-              {!isLocked && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-                  <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '4px 8px', fontSize: '0.75rem' }} onClick={() => setNewLocationModal(true)}>
-                    ➕ {t('cantFindLocationBtn')}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Pharmacy Change Notes */}
-            <div className="form-group">
-              <label className="form-label" style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                📝 {locale === 'ar' ? 'ملاحظات' : 'Notes'}
-              </label>
-              <textarea
-                className="form-control"
-                rows={3}
-                placeholder={locale === 'ar'
-                  ? 'في حال غيرت الصيدلية اكتب بالحقل اسم الصيدلية القديمة والجديدة وسبب التغير'
-                  : 'If you changed the pharmacy, write the old pharmacy name, new name, and reason for the change'}
-                value={studentForm.pharmacyNotes}
-                onChange={e => setStudentForm(p => ({ ...p, pharmacyNotes: e.target.value }))}
-                style={{ resize: 'vertical', minHeight: 80 }}
-              />
+              {/* Pharmacy Change Notes */}
+              <div className="form-group">
+                <label className="form-label inline-flex items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>{isRtl ? 'ملاحظات' : 'Notes'}</span>
+                </label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  placeholder={
+                    isRtl
+                      ? 'في حال غيرت الصيدلية اكتب بالحقل اسم الصيدلية القديمة والجديدة وسبب التغير'
+                      : 'If you changed the pharmacy, write the old pharmacy name, new name, and reason for the change'
+                  }
+                  value={studentForm.pharmacyNotes}
+                  onChange={(e) => setStudentForm((p) => ({ ...p, pharmacyNotes: e.target.value }))}
+                />
+              </div>
             </div>
           </div>
 
-          {/* Map */}
-          <div className="card" style={{ gridColumn: '1 / -1' }}>
-            <div className="card-header"><h4 className="card-title">🗺️ {t('gpsLocation')}</h4></div>
-            <p className="text-muted text-sm" style={{ marginBottom: 16 }}>{t('gpsHint')}</p>
-            <LocationPicker lat={studentForm.latitude} lng={studentForm.longitude} onChange={handleMapChange} disabled={isLocked} />
+          {/* Full-width GPS Map */}
+          <div className="card lg:col-span-2">
+            <div className="card-header">
+              <div className="flex items-center gap-2.5">
+                <MapPin className="h-4.5 w-4.5 text-[var(--accent)]" />
+                <h4 className="card-title">{t('gpsLocation')}</h4>
+              </div>
+            </div>
+            <p className="text-sm text-[var(--text-muted)] mb-4">{t('gpsHint')}</p>
+            <LocationPicker
+              lat={studentForm.latitude}
+              lng={studentForm.longitude}
+              onChange={handleMapChange}
+              disabled={isLocked}
+            />
           </div>
         </div>
 
-        <div style={{ marginTop: 24, display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
+        <div className="flex justify-end pt-2">
           <button type="submit" className="btn btn-primary btn-lg" disabled={saving}>
-            {saving ? <><span className="spinner" style={{width:18,height:18,borderWidth:2}} /> {t('saving')}</> : `💾 ${t('saveProfile')}`}
+            {saving ? (
+              <>
+                <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                <span>{t('saving')}</span>
+              </>
+            ) : (
+              <>
+                <Save className="h-4.5 w-4.5" />
+                <span>{t('saveProfile')}</span>
+              </>
+            )}
           </button>
         </div>
       </form>
 
-      {newLocationModal && (
-        <div className="modal-overlay" style={{ zIndex: 1100 }} onClick={() => setNewLocationModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
-            <div className="modal-header">
-              <h4>{t('addPharmacyLocation')}</h4>
-              <button type="button" onClick={() => setNewLocationModal(false)} className="btn btn-icon btn-secondary">✕</button>
-            </div>
-            <form onSubmit={handleCreateLocation}>
-              <div className="modal-body" style={{ display: 'block' }}>
-                <div className="form-group" style={{ marginBottom: 16 }}>
-                  <label className="form-label" style={{ color: 'var(--text-secondary)' }}>{t('cityLabel')} *</label>
-                  <input className="form-control" placeholder={locale === 'ar' ? 'مثال: الموصل' : 'e.g. Mosul'} value={newLocForm.city}
-                    onChange={e => setNewLocForm(p => ({ ...p, city: e.target.value }))} required />
-                </div>
-                <div className="form-group" style={{ marginBottom: 16 }}>
-                  <label className="form-label" style={{ color: 'var(--text-secondary)' }}>{t('regionLabel')} *</label>
-                  <input className="form-control" placeholder={locale === 'ar' ? 'مثال: الزهور' : 'e.g. Al-Zuhour'} value={newLocForm.region}
-                    onChange={e => setNewLocForm(p => ({ ...p, region: e.target.value }))} required />
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setNewLocationModal(false)}>{t('cancel')}</button>
-                <button type="submit" className="btn btn-primary" disabled={addingLoc}>
-                  {addingLoc ? (locale === 'ar' ? 'جاري الإضافة...' : 'Adding...') : t('addAndSelectBtn')}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={newLocationModal}
+        onClose={() => setNewLocationModal(false)}
+        title={t('addPharmacyLocation')}
+        icon={MapPin}
+        size="sm"
+        zIndex={1100}
+      >
+        <form onSubmit={handleCreateLocation} className="flex flex-col gap-4">
+          <div className="form-group">
+            <label className="form-label">{t('cityLabel')} *</label>
+            <input
+              className="form-control"
+              placeholder={isRtl ? 'مثال: الموصل' : 'e.g. Mosul'}
+              value={newLocForm.city}
+              onChange={(e) => setNewLocForm((p) => ({ ...p, city: e.target.value }))}
+              required
+            />
           </div>
-        </div>
-      )}
+          <div className="form-group">
+            <label className="form-label">{t('regionLabel')} *</label>
+            <input
+              className="form-control"
+              placeholder={isRtl ? 'مثال: الزهور' : 'e.g. Al-Zuhour'}
+              value={newLocForm.region}
+              onChange={(e) => setNewLocForm((p) => ({ ...p, region: e.target.value }))}
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-[var(--border-light)]">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNewLocationModal(false)}>
+              {t('cancel')}
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={addingLoc}>
+              {addingLoc ? (isRtl ? 'جاري الإضافة...' : 'Adding...') : t('addAndSelectBtn')}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {cropperSrc && (
         <ImageCropperModal
           imageSrc={cropperSrc}
           locale={locale}
           onClose={() => setCropperSrc(null)}
           onCrop={(croppedDataUrl) => {
-            setUserForm(p => ({ ...p, profileImage: croppedDataUrl }));
+            setUserForm((p) => ({ ...p, profileImage: croppedDataUrl }));
             setCropperSrc(null);
           }}
         />

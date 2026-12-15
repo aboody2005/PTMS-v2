@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useTranslation } from '@/context/LanguageContext';
 import Sidebar from '@/components/Sidebar';
 import Topbar from '@/components/Topbar';
+import { DashboardSkeleton } from '@/components/ui/LoadingState';
 
 const routeTitleKeys = {
   '/student/dashboard': 'sideDashboard',
@@ -19,6 +20,10 @@ const routeTitleKeys = {
   '/admin/assignments': 'sideAssignments',
   '/admin/locations': 'sideLocations',
   '/admin/visits': 'sideVisits',
+  '/admin/visits/student-data': 'sideStudentData',
+  '/admin/visits/student-data/incomplete': 'sideIncompleteData',
+  '/admin/visits/student-data/gps-audit': 'sideGpsAudit',
+  '/admin/visits/student-data/notes': 'sideStudentNotes',
   '/admin/reports': 'sideReports',
   '/admin/profile': 'sideMyProfile',
 };
@@ -43,8 +48,28 @@ export default function DashboardLayout({ children }) {
   const { user, loading } = useAuth();
   const { t } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('ptms_sidebar_collapsed');
+      if (saved === 'true') {
+        Promise.resolve().then(() => setSidebarCollapsed(true));
+      }
+    } catch {}
+  }, []);
+
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('ptms_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (loading) return;
@@ -63,38 +88,42 @@ export default function DashboardLayout({ children }) {
     }
   }, [loading, user, pathname, router]);
 
-  // Show spinner while auth is resolving OR while a redirect is in progress
+  // Show the app-shell skeleton while auth resolves OR while a redirect is in progress
   if (loading || !user) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--bg-primary)' }}>
-        <div className="spinner" style={{ width: 48, height: 48 }} />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
-  // Show spinner instead of forbidden content while role mismatch redirect is pending
+  // Keep the skeleton instead of forbidden content while a role-mismatch redirect is pending
   const routeRole = getRolePrefixFromPath(pathname);
   if (routeRole && routeRole !== user.role) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--bg-primary)' }}>
-        <div className="spinner" style={{ width: 48, height: 48 }} />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   const titleKey = routeTitleKeys[pathname] || 'sideDashboard';
   const title = t(titleKey);
 
   return (
-    <div className="dashboard-layout">
-      <Sidebar mobileOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="dashboard-main">
-        <Topbar onMenuToggle={() => setSidebarOpen(true)} title={title} />
-        <div className="dashboard-content animate-fade">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[var(--bg-primary)] flex">
+      <Sidebar
+        mobileOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        collapsed={sidebarCollapsed}
+      />
+      <main
+        className={`flex-1 flex flex-col min-h-screen min-w-0 w-full transition-[padding] duration-200 ease-out ${
+          sidebarCollapsed ? 'lg:ps-[76px]' : 'lg:ps-[264px]'
+        }`}
+      >
+        <Topbar
+          onMenuToggle={() => setSidebarOpen(true)}
+          title={title}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebarCollapse}
+        />
+        <div className="flex-1 w-full max-w-[1440px] mx-auto px-4 py-6 sm:px-6 lg:px-8 animate-fade">
           {children}
         </div>
       </main>
     </div>
   );
 }
-

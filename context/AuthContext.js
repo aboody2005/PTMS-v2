@@ -1,38 +1,87 @@
 'use client';
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 
 const AuthContext = createContext(null);
 
+const PROFILE_CACHE_KEY = 'ptms_profile_cache';
+
+/** Last known profile for instant first paint (always re-validated in the background). */
+function readCachedProfile(userId) {
+  try {
+    const raw = localStorage.getItem(PROFILE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed._id === userId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(profile) {
+  try {
+    if (profile) localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(profile));
+    else localStorage.removeItem(PROFILE_CACHE_KEY);
+  } catch {}
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const userRef = useRef(null);
+  const inflight = useRef(new Map());
 
-  const fetchProfile = useCallback(async (authUser) => {
-    if (!authUser) return null;
-    try {
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', authUser.id)
-        .single();
-      if (error || !profile || profile.is_active === false) return null;
-      return serializeProfile(profile);
-    } catch {
-      return null;
-    }
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  // De-duplicated profile fetch: login(), the SIGNED_IN event and the initial
+  // session restore often ask for the same profile at the same moment.
+  const fetchProfile = useCallback((authUser) => {
+    if (!authUser) return Promise.resolve(null);
+    const pending = inflight.current.get(authUser.id);
+    if (pending) return pending;
+
+    const request = (async () => {
+      try {
+        const { data: profile, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', authUser.id)
+          .single();
+        if (error || !profile || profile.is_active === false) return null;
+        return serializeProfile(profile);
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      inflight.current.delete(authUser.id);
+    });
+
+    inflight.current.set(authUser.id, request);
+    return request;
   }, []);
 
   useEffect(() => {
     let mounted = true;
 
-    // 1. Restore session on first load
+    // 1. Restore session on first load.
+    //    If we have a cached profile for this session, paint the app immediately
+    //    and re-validate in the background (stale-while-revalidate).
     supabase.auth.getSession()
       .then(async ({ data: { session } }) => {
         if (!mounted) return;
         if (session?.user) {
+          const cached = readCachedProfile(session.user.id);
+          if (cached) {
+            setUser(cached);
+            setLoading(false);
+          }
           const profile = await fetchProfile(session.user);
-          if (mounted) setUser(profile);
+          if (mounted) {
+            setUser(profile);
+            writeCachedProfile(profile);
+          }
         }
         if (mounted) setLoading(false);
       })
@@ -49,17 +98,23 @@ export function AuthProvider({ children }) {
         if (!mounted) return;
 
         if (event === 'SIGNED_IN' && session?.user) {
+          // supabase-js re-emits SIGNED_IN when the tab regains focus. If this
+          // user is already loaded there is nothing to do — skip the refetch.
+          if (userRef.current?._id === session.user.id) return;
+
           // Defer async profile fetch outside the Supabase lock
           setTimeout(async () => {
             if (!mounted) return;
             const profile = await fetchProfile(session.user);
             if (mounted) {
               setUser(profile);
+              writeCachedProfile(profile);
               setLoading(false);
             }
           }, 0);
         } else if (event === 'SIGNED_OUT') {
           // Clear state synchronously, then redirect after the lock releases
+          writeCachedProfile(null);
           setUser(null);
           setLoading(false);
           setTimeout(() => {
@@ -71,7 +126,10 @@ export function AuthProvider({ children }) {
           setTimeout(async () => {
             if (!mounted) return;
             const profile = await fetchProfile(session.user);
-            if (mounted) setUser(profile);
+            if (mounted) {
+              setUser(profile);
+              writeCachedProfile(profile);
+            }
           }, 0);
         }
       }
@@ -97,6 +155,7 @@ export function AuthProvider({ children }) {
       throw new Error('No account found with this email or it has been deactivated.');
     }
     setUser(profile);
+    writeCachedProfile(profile);
     return profile;
   };
 

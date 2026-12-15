@@ -5,66 +5,79 @@ import { format } from 'date-fns';
 import { useTranslation } from '@/context/LanguageContext';
 import dynamic from 'next/dynamic';
 import { formatDateTime12h } from '@/utils/date';
+import PageHeader from '@/components/ui/PageHeader';
+import StatCard from '@/components/ui/StatCard';
+import StatusBadge from '@/components/ui/StatusBadge';
+import Modal from '@/components/ui/Modal';
+import EmptyState from '@/components/ui/EmptyState';
+import SearchInput from '@/components/ui/SearchInput';
+import { PageLoader } from '@/components/ui/LoadingState';
+import {
+  formatAttendanceRange,
+  formatTrainingDays,
+  formatTrainingMonth,
+  formatGenderLabel,
+} from '@/utils/trainingFormat';
+import {
+  Eye,
+  Users,
+  CheckCircle2,
+  Clock,
+  UserCheck,
+  Calendar,
+  Building2,
+  MapPin,
+} from 'lucide-react';
 
 const MapInner = dynamic(() => import('@/components/MapInner'), { ssr: false });
 
-/** Convert stored 24h value (e.g. "16:00") to Arabic 12h label */
-const TIME_LABELS = {
-  '07:00': '7:00 صباحًا',  '08:00': '8:00 صباحًا',  '09:00': '9:00 صباحًا',
-  '10:00': '10:00 صباحًا', '11:00': '11:00 صباحًا', '12:00': '12:00 ظهرًا',
-  '13:00': '1:00 مساءً',   '14:00': '2:00 مساءً',   '15:00': '3:00 مساءً',
-  '16:00': '4:00 مساءً',   '17:00': '5:00 مساءً',   '18:00': '6:00 مساءً',
-  '19:00': '7:00 مساءً',   '20:00': '8:00 مساءً',   '21:00': '9:00 مساءً',
-  '22:00': '10:00 مساءً',  '23:00': '11:00 مساءً',  '00:00': '12:00 منتصف الليل',
-};
-const fmt12h = (v) => (v && TIME_LABELS[v]) ? TIME_LABELS[v] : (v || '—');
-
 export default function AdminVisits() {
-  const { locale, t } = useTranslation();
-  const [rows, setRows] = useState([]);        // all students enriched
+  const { locale } = useTranslation();
+  const isRtl = locale === 'ar';
+  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState('all'); // 'all' | 'visited' | 'not_visited'
+  const [filterStatus, setFilterStatus] = useState('all');
   const [teacherFilter, setTeacherFilter] = useState('');
   const [teachers, setTeachers] = useState([]);
   const [selected, setSelected] = useState(null);
-  const [sortOrder, setSortOrder] = useState('asc'); // 'asc' | 'desc'
+  const [sortOrder, setSortOrder] = useState('asc');
 
-  /* ─── Load all students (admin sees all) + visits ─── */
   const load = async () => {
     setLoading(true);
     try {
-      // Fetch students with their profiles, location, and assigned teacher
-      const { data: rawStudents, error: studErr } = await supabase
-        .from('students')
-        .select(`
-          *,
-          profiles!user_id(id, name, phone, gender, email, profile_image),
-          locations(*),
-          teacher:profiles!teacher_id(id, name, email)
-        `)
-        .order('created_at', { ascending: false });
+      const [{ data: rawStudents, error: studErr }, { data: rawVisits }] = await Promise.all([
+        supabase
+          .from('students')
+          .select(`
+            *,
+            profiles!user_id(id, name, phone, gender, email, profile_image),
+            locations(*),
+            teacher:profiles!teacher_id(id, name, email)
+          `)
+          .order('created_at', { ascending: false }),
+        supabase.from('visits').select('*'),
+      ]);
 
       if (studErr) throw studErr;
 
-      // Fetch all visits
-      const { data: rawVisits } = await supabase
-        .from('visits')
-        .select('*');
+      const visitByStudentId = new Map();
+      (rawVisits || []).forEach((v) => {
+        if (v.student_id && !visitByStudentId.has(v.student_id)) {
+          visitByStudentId.set(v.student_id, v);
+        }
+      });
 
-      const visits = rawVisits || [];
-
-      // Build enriched rows
       const enriched = (rawStudents || [])
-        .filter(s => {
+        .filter((s) => {
           const p = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
           return p != null;
         })
-        .map(s => {
+        .map((s) => {
           const profile = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
           const location = Array.isArray(s.locations) ? s.locations[0] : s.locations;
           const teacher = Array.isArray(s.teacher) ? s.teacher[0] : s.teacher;
-          const visit = visits.find(v => v.student_id === s.id);
+          const visit = visitByStudentId.get(s.id);
           return {
             _id: s.id,
             name: profile?.name || '—',
@@ -93,9 +106,8 @@ export default function AdminVisits() {
 
       setRows(enriched);
 
-      // Unique teachers
       const teacherMap = new Map();
-      enriched.forEach(r => {
+      enriched.forEach((r) => {
         if (r.teacher) teacherMap.set(r.teacher.id, r.teacher.name);
       });
       setTeachers(Array.from(teacherMap.entries()).map(([id, name]) => ({ id, name })));
@@ -107,417 +119,356 @@ export default function AdminVisits() {
   };
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    Promise.resolve().then(() => {
+      load();
+    });
   }, []);
 
-  /* ─── Filter ─── */
-  const filtered = rows.filter(r => {
-    const locStr = r.location ? `${r.location.city} ${r.location.region || ''}` : '';
-    const pharmacy = r.pharmacyName || '';
-    const matchSearch = !search ||
-      r.name.toLowerCase().includes(search.toLowerCase()) ||
-      r.email.toLowerCase().includes(search.toLowerCase()) ||
-      pharmacy.toLowerCase().includes(search.toLowerCase()) ||
-      locStr.toLowerCase().includes(search.toLowerCase());
-    const matchStatus =
-      filterStatus === 'all' ? true :
-      filterStatus === 'visited' ? r.isVisited :
-      !r.isVisited;
-    const matchTeacher = !teacherFilter || (r.teacher?.id === teacherFilter);
-    return matchSearch && matchStatus && matchTeacher;
-  }).sort((a, b) => {
-    if (sortOrder === 'asc') {
-      return a.name.localeCompare(b.name, locale === 'ar' ? 'ar' : 'en');
-    } else {
-      return b.name.localeCompare(a.name, locale === 'ar' ? 'ar' : 'en');
-    }
-  });
+  const filtered = rows
+    .filter((r) => {
+      const locStr = r.location ? `${r.location.city} ${r.location.region || ''}` : '';
+      const pharmacy = r.pharmacyName || '';
+      const matchSearch =
+        !search ||
+        r.name.toLowerCase().includes(search.toLowerCase()) ||
+        r.email.toLowerCase().includes(search.toLowerCase()) ||
+        pharmacy.toLowerCase().includes(search.toLowerCase()) ||
+        locStr.toLowerCase().includes(search.toLowerCase());
+      const matchStatus =
+        filterStatus === 'all' ? true : filterStatus === 'visited' ? r.isVisited : !r.isVisited;
+      const matchTeacher = !teacherFilter || r.teacher?.id === teacherFilter;
+      return matchSearch && matchStatus && matchTeacher;
+    })
+    .sort((a, b) => {
+      if (sortOrder === 'asc') return a.name.localeCompare(b.name, isRtl ? 'ar' : 'en');
+      return b.name.localeCompare(a.name, isRtl ? 'ar' : 'en');
+    });
 
-  /* ─── Stats ─── */
-  const visitedCount = rows.filter(r => r.isVisited).length;
-  const notVisitedCount = rows.filter(r => !r.isVisited).length;
+  const visitedCount = rows.filter((r) => r.isVisited).length;
+  const notVisitedCount = rows.filter((r) => !r.isVisited).length;
 
   return (
-    <div>
-      {/* Page Header */}
-      <div className="page-header">
-        <h1>{locale === 'ar' ? 'الزيارات الميدانية' : 'Field Visits'}</h1>
-        <p className="text-muted">
-          {locale === 'ar'
+    <div className="space-y-6">
+      <PageHeader
+        title={isRtl ? 'الزيارات الميدانية' : 'Field Visits'}
+        description={
+          isRtl
             ? 'نظرة شاملة على جميع زيارات الطلاب من قِبَل المشرفين'
-            : 'Comprehensive overview of all student visits by supervisors'}
-        </p>
+            : 'Comprehensive overview of all student visits by supervisors'
+        }
+        icon={Eye}
+      />
+
+      {/* Summary Filter Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <StatCard
+          icon={Users}
+          tone="indigo"
+          label={isRtl ? 'إجمالي الطلاب' : 'Total Students'}
+          value={rows.length}
+          active={filterStatus === 'all'}
+          onClick={() => setFilterStatus('all')}
+        />
+        <StatCard
+          icon={CheckCircle2}
+          tone="emerald"
+          label={isRtl ? 'تمت زيارتهم' : 'Visited'}
+          value={visitedCount}
+          active={filterStatus === 'visited'}
+          onClick={() => setFilterStatus('visited')}
+        />
+        <StatCard
+          icon={Clock}
+          tone="amber"
+          label={isRtl ? 'لم تتم زيارتهم' : 'Not Visited'}
+          value={notVisitedCount}
+          active={filterStatus === 'not_visited'}
+          onClick={() => setFilterStatus('not_visited')}
+        />
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-3" style={{ marginBottom: 24, gap: 16 }}>
-        {[
-          {
-            icon: '👥', label: locale === 'ar' ? 'إجمالي الطلاب' : 'Total Students',
-            value: rows.length, color: 'var(--accent)', bg: 'var(--accent-dim)',
-            onClick: () => setFilterStatus('all'),
-            active: filterStatus === 'all',
-          },
-          {
-            icon: '✅', label: locale === 'ar' ? 'تمت زيارتهم' : 'Visited',
-            value: visitedCount, color: 'var(--green)', bg: 'var(--green-dim)',
-            onClick: () => setFilterStatus('visited'),
-            active: filterStatus === 'visited',
-          },
-          {
-            icon: '⏳', label: locale === 'ar' ? 'لم تتم زيارتهم' : 'Not Visited',
-            value: notVisitedCount, color: 'var(--yellow)', bg: 'var(--yellow-dim)',
-            onClick: () => setFilterStatus('not_visited'),
-            active: filterStatus === 'not_visited',
-          },
-        ].map(({ icon, label, value, color, bg, onClick, active }) => (
-          <div
-            key={label}
-            className="stat-card"
-            onClick={onClick}
-            style={{
-              cursor: 'pointer',
-              outline: active ? `2px solid ${color}` : '2px solid transparent',
-              transition: 'outline 0.15s',
-            }}
-          >
-            <div className="stat-icon" style={{ background: bg, color }}>{icon}</div>
-            <div className="stat-info"><p>{label}</p><h3>{value}</h3></div>
-          </div>
-        ))}
-      </div>
-
-      {/* Filters */}
-      <div style={{ display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
-        {/* Search */}
-        <div className="search-bar" style={{ flex: 1, minWidth: 200 }}>
-          <span className="search-icon">🔍</span>
-          <input
-            className="form-control"
-            placeholder={locale === 'ar' ? 'بحث بالاسم...' : 'Search by name...'}
+      {/* Filters Toolbar */}
+      <div className="card !p-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <SearchInput
             value={search}
-            onChange={e => setSearch(e.target.value)}
-            style={{ paddingLeft: 36 }}
+            onChange={setSearch}
+            placeholder={isRtl ? 'بحث بالاسم أو الصيدلية...' : 'Search by name or pharmacy...'}
           />
+
+          <select className="form-control" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+            <option value="all">{isRtl ? 'جميع الطلاب' : 'All Students'}</option>
+            <option value="visited">{isRtl ? 'تمت الزيارة' : 'Visited'}</option>
+            <option value="not_visited">{isRtl ? 'لم تتم الزيارة' : 'Not Visited'}</option>
+          </select>
+
+          <select className="form-control" value={teacherFilter} onChange={(e) => setTeacherFilter(e.target.value)}>
+            <option value="">{isRtl ? 'جميع المشرفين' : 'All Supervisors'}</option>
+            {teachers.map((tc) => (
+              <option key={tc.id} value={tc.id}>{tc.name}</option>
+            ))}
+          </select>
+
+          <select className="form-control" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
+            <option value="asc">{isRtl ? 'ترتيب: أ - ي' : 'Sort: A - Z'}</option>
+            <option value="desc">{isRtl ? 'ترتيب: ي - أ' : 'Sort: Z - A'}</option>
+          </select>
         </div>
-
-        {/* Visit Status Dropdown */}
-        <select
-          className="form-control"
-          style={{ width: 180 }}
-          value={filterStatus}
-          onChange={e => setFilterStatus(e.target.value)}
-        >
-          <option value="all">{locale === 'ar' ? 'جميع الطلاب' : 'All Students'}</option>
-          <option value="visited">{locale === 'ar' ? 'تمت الزيارة' : 'Visited'}</option>
-          <option value="not_visited">{locale === 'ar' ? 'لم تتم الزيارة' : 'Not Visited'}</option>
-        </select>
-
-        {/* Teacher Filter */}
-        <select
-          className="form-control"
-          style={{ width: 200 }}
-          value={teacherFilter}
-          onChange={e => setTeacherFilter(e.target.value)}
-        >
-          <option value="">{locale === 'ar' ? 'جميع المشرفين' : 'All Supervisors'}</option>
-          {teachers.map(tc => (
-            <option key={tc.id} value={tc.id}>{tc.name}</option>
-          ))}
-        </select>
-
-        {/* Sorting Dropdown */}
-        <select
-          className="form-control"
-          style={{ width: 180 }}
-          value={sortOrder}
-          onChange={e => setSortOrder(e.target.value)}
-        >
-          <option value="asc">{locale === 'ar' ? 'ترتيب: أ - ي' : 'Sort: A - Z'}</option>
-          <option value="desc">{locale === 'ar' ? 'ترتيب: ي - أ' : 'Sort: Z - A'}</option>
-        </select>
       </div>
 
-      {/* Table */}
       {loading ? (
-        <div className="flex-center" style={{ height: 200 }}><div className="spinner" /></div>
+        <PageLoader />
+      ) : filtered.length === 0 ? (
+        <div className="card">
+          <EmptyState icon={Search} title={isRtl ? 'لم يتم العثور على طلاب.' : 'No students found.'} />
+        </div>
       ) : (
-        <div className="table-wrapper card" style={{ padding: 0 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>{locale === 'ar' ? 'الطالب' : 'Student'}</th>
-                <th>{locale === 'ar' ? 'الجامعة' : 'University'}</th>
-                <th>{locale === 'ar' ? 'الصيدلية / الموقع' : 'Pharmacy / Location'}</th>
-                <th>{locale === 'ar' ? 'المشرف الأكاديمي' : 'Supervisor'}</th>
-                <th>{locale === 'ar' ? 'حالة الزيارة' : 'Visit Status'}</th>
-                <th>{locale === 'ar' ? 'الإجراءات' : 'Actions'}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
+        <>
+          {/* Desktop Table */}
+          <div className="hidden md:block table-wrapper shadow-[var(--shadow-sm)]">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>
-                    {locale === 'ar' ? 'لم يتم العثور على طلاب.' : 'No students found.'}
-                  </td>
+                  <th>{isRtl ? 'الطالب' : 'Student'}</th>
+                  <th>{isRtl ? 'الجامعة' : 'University'}</th>
+                  <th>{isRtl ? 'الصيدلية / الموقع' : 'Pharmacy / Location'}</th>
+                  <th>{isRtl ? 'المشرف الأكاديمي' : 'Supervisor'}</th>
+                  <th>{isRtl ? 'حالة الزيارة' : 'Visit Status'}</th>
+                  <th className="text-end">{isRtl ? 'الإجراءات' : 'Actions'}</th>
                 </tr>
-              ) : (
-                filtered.map(r => (
-                  <tr key={r._id}>
-                    {/* Student */}
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{
-                          width: 36, height: 36, borderRadius: '50%',
-                          background: 'var(--accent-dim)', color: 'var(--accent)',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontWeight: 700, fontSize: '0.9rem', flexShrink: 0,
-                        }}>
-                          {r.profileImage
-                            ? <img src={r.profileImage} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} alt={r.name} />
-                            : r.name?.charAt(0)}
+              </thead>
+              <tbody>
+                {filtered.map((r) => {
+                  const monthTag = formatTrainingMonth(r.startDate, locale);
+                  return (
+                    <tr key={r._id}>
+                      <td>
+                        <div className="flex items-center gap-3">
+                          <div className="h-9 w-9 rounded-full bg-[var(--accent-dim)] text-[var(--accent)] flex items-center justify-center font-bold text-sm shrink-0 overflow-hidden">
+                            {r.profileImage ? (
+                              /* eslint-disable-next-line @next/next/no-img-element */
+                              <img src={r.profileImage} alt={r.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                            ) : (
+                              r.name?.charAt(0)
+                            )}
+                          </div>
+                          <div>
+                            <p className="font-semibold text-sm text-[var(--text-primary)]">{r.name}</p>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                              <span>{r.phone}</span>
+                              {monthTag && <span>· {monthTag}</span>}
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <p style={{ fontWeight: 600, fontSize: '0.875rem', margin: 0 }}>{r.name}</p>
-                          <span className="text-muted text-xs" style={{ display: 'block' }}>{r.phone}</span>
-                          {r.startDate && (
-                            <span className="text-muted text-xs" style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                              📅 {r.startDate.includes('-07-') || r.startDate.endsWith('-07-01') ? (locale === 'ar' ? 'شهر السابع' : 'July') : r.startDate.includes('-08-') || r.startDate.endsWith('-08-01') ? (locale === 'ar' ? 'شهر الثامن' : 'August') : (locale === 'ar' ? 'غير محدد' : 'Not set')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* University */}
-                    <td className="text-sm">{r.university}</td>
+                      <td className="text-sm text-[var(--text-secondary)]">{r.university}</td>
 
-                    {/* Pharmacy / Location */}
-                    <td className="text-sm">
-                      {r.pharmacyName}
-                      {r.location && (
-                        <>
-                          <br />
-                          <span className="text-muted text-xs">{r.location.name} — {r.location.city}</span>
-                        </>
-                      )}
-                    </td>
+                      <td className="text-sm max-w-[220px]">
+                        <p className="font-medium text-[var(--text-primary)] break-words">{r.pharmacyName}</p>
+                        {r.location && (
+                          <p className="text-xs text-[var(--text-muted)] break-words">
+                            {r.location.name} — {r.location.city}
+                          </p>
+                        )}
+                      </td>
 
-                    {/* Supervisor */}
-                    <td className="text-sm">
-                      {r.teacher
-                        ? <span style={{ fontWeight: 500, color: 'var(--accent)' }}>👨‍🏫 {r.teacher.name}</span>
-                        : <span className="text-muted">—</span>
-                      }
-                    </td>
+                      <td className="text-sm">
+                        {r.teacher ? (
+                          <StatusBadge variant="indigo" icon={UserCheck}>{r.teacher.name}</StatusBadge>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">—</span>
+                        )}
+                      </td>
 
-                    {/* Visit Status */}
-                    <td>
-                      {r.isVisited ? (
-                        <div>
-                          <span className="badge badge-success" style={{ display: 'block', marginBottom: 2 }}>
-                            ✓ {locale === 'ar' ? 'تمت الزيارة' : 'Visited'}
-                          </span>
-                          {r.visitDate && (
-                            <span className="text-xs text-muted">
-                              {format(new Date(r.visitDate), 'dd/MM/yyyy')}
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span style={{
-                          background: 'rgba(239,68,68,0.12)',
-                          color: '#f87171',
-                          padding: '4px 10px',
-                          borderRadius: 6,
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                        }}>
-                          ⏳ {locale === 'ar' ? 'لم تتم الزيارة' : 'Not Visited'}
-                        </span>
-                      )}
-                    </td>
+                      <td>
+                        {r.isVisited ? (
+                          <div className="space-y-1">
+                            <StatusBadge variant="success" icon={CheckCircle2}>
+                              {isRtl ? 'تمت الزيارة' : 'Visited'}
+                            </StatusBadge>
+                            {r.visitDate && (
+                              <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                                {format(new Date(r.visitDate), 'dd/MM/yyyy')}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <StatusBadge variant="error" icon={Clock}>
+                            {isRtl ? 'لم تتم الزيارة' : 'Not Visited'}
+                          </StatusBadge>
+                        )}
+                      </td>
 
-                    {/* Actions */}
-                    <td>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setSelected(r)}
-                        title={locale === 'ar' ? 'عرض تفاصيل الزيارة' : 'View visit details'}
-                      >
-                        👁 {locale === 'ar' ? 'عرض الزيارة' : 'Show Visit'}
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* ── Detail Modal ── */}
-      {selected && (
-        <div className="modal-overlay" onClick={() => setSelected(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 600 }}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: '1.2rem' }}>{selected.isVisited ? '✅' : '⏳'}</span>
-                <h4 style={{ margin: 0 }}>
-                  {locale === 'ar'
-                    ? `تفاصيل الطالب — ${selected.name}`
-                    : `Student Details — ${selected.name}`}
-                </h4>
-              </div>
-              {selected.isVisited && (
-                <div style={{
-                  marginLeft: 'auto',
-                  background: 'var(--success-dim, rgba(34,197,94,0.15))',
-                  color: 'var(--success, #22c55e)',
-                  padding: '4px 12px', borderRadius: 20,
-                  fontSize: '0.78rem', fontWeight: 700,
-                  display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
-                }}>
-                  ✓ {locale === 'ar' ? 'تمت الزيارة' : 'Visited'}
-                </div>
-              )}
-              <button onClick={() => setSelected(null)} className="btn btn-icon btn-secondary">✕</button>
-            </div>
-
-            <div className="modal-body">
-              {/* Student info grid */}
-              <div className="grid grid-2" style={{ gap: 12, marginBottom: 16, fontSize: '0.875rem' }}>
-                {[
-                  [locale === 'ar' ? 'الطالب' : 'Student', selected.name],
-                  [locale === 'ar' ? 'الهاتف' : 'Phone', selected.phone],
-                  [locale === 'ar' ? 'الجنس' : 'Gender',
-                    selected.gender === 'male' ? (locale === 'ar' ? 'ذكر' : 'Male')
-                    : selected.gender === 'female' ? (locale === 'ar' ? 'أنثى' : 'Female')
-                    : '—'],
-                  [locale === 'ar' ? 'الصيدلية' : 'Pharmacy', selected.pharmacyName],
-                  [locale === 'ar' ? 'الموقع' : 'Location',
-                    selected.location ? `${selected.location.city}, ${selected.location.name}` : '—'],
-                  [locale === 'ar' ? 'المشرف الأكاديمي' : 'Supervisor',
-                    selected.teacher?.name || '—'],
-                  [locale === 'ar' ? 'الحالة' : 'Status',
-                    selected.status === 'completed'
-                      ? (locale === 'ar' ? 'مكتمل' : 'Completed')
-                      : (locale === 'ar' ? 'نشط' : 'Active')],
-                  [locale === 'ar' ? 'شهر التدريب' : 'Month of Training',
-                    selected.startDate ? (
-                      selected.startDate.includes('-07-') || selected.startDate.endsWith('-07-01')
-                        ? (locale === 'ar' ? 'شهر السابع' : 'July')
-                        : selected.startDate.includes('-08-') || selected.startDate.endsWith('-08-01')
-                          ? (locale === 'ar' ? 'شهر الثامن' : 'August')
-                          : (locale === 'ar' ? 'غير محدد' : 'Not set')
-                    ) : '—'],
-                ].map(([l, v]) => (
-                  <div key={l} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{l}</span>
-                    <strong style={{ fontSize: '0.875rem' }}>{v}</strong>
-                  </div>
-                ))}
-              </div>
-
-              {/* Training Days — full width */}
-              <div style={{ marginBottom: 12, fontSize: '0.875rem' }}>
-                <span className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 }}>
-                  {locale === 'ar' ? 'أيام التدريب' : 'Training Days'}
-                </span>
-                <strong style={{ fontSize: '0.875rem' }}>
-                  {Array.isArray(selected.trainingDays) && selected.trainingDays.length > 0
-                    ? (selected.trainingDays.length === 7
-                        ? (locale === 'ar' ? 'كل الأيام' : 'All Days')
-                        : selected.trainingDays.map(d => ({
-                            sunday:'الأحد',monday:'الاثنين',tuesday:'الثلاثاء',wednesday:'الأربعاء',thursday:'الخميس',friday:'الجمعة',saturday:'السبت',
-                          })[d] || d).join('، '))
-                    : '—'}
-                </strong>
-              </div>
-
-              {/* Attendance times — side by side */}
-              <div className="grid grid-2" style={{ gap: 12, marginBottom: 16, fontSize: '0.875rem' }}>
-                {[
-                  [locale === 'ar' ? 'وقت بداية التواجد' : 'Attendance Start', fmt12h(selected.attendanceStart)],
-                  [locale === 'ar' ? 'وقت انتهاء التواجد' : 'Attendance End',  fmt12h(selected.attendanceEnd)],
-                ].map(([l, v]) => (
-                  <div key={l} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{l}</span>
-                    <strong style={{ fontSize: '0.875rem' }}>{v}</strong>
-                  </div>
-                ))}
-              </div>
-
-              {/* Visit Details */}
-              {selected.isVisited && (
-                <div style={{
-                  background: 'var(--success-dim, rgba(34,197,94,0.1))',
-                  border: '1px solid var(--success, #22c55e)',
-                  borderRadius: 8, padding: '12px 16px', marginBottom: 16,
-                }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', color: 'var(--success, #22c55e)' }}>
-                      <span>📅</span>
-                      <span>
-                        {locale === 'ar' ? 'تاريخ الزيارة: ' : 'Visited on: '}
-                        <strong>{formatDateTime12h(selected.visitDate, locale)}</strong>
-                      </span>
-                    </div>
-                    {selected.visitTeacherName && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        <span>👨‍🏫</span>
-                        <span>
-                          {locale === 'ar' ? 'زار بواسطة: ' : 'Visited by: '}
-                          <strong>{selected.visitTeacherName}</strong>
-                        </span>
-                      </div>
-                    )}
-                    {selected.visitNotes && (
-                      <div style={{ marginTop: 8, padding: '8px 12px', background: 'rgba(0,0,0,0.15)', borderRadius: 6 }}>
-                        <p className="text-xs text-muted" style={{ margin: '0 0 4px' }}>
-                          {locale === 'ar' ? 'ملاحظات الزيارة:' : 'Visit Notes:'}
-                        </p>
-                        <p style={{ margin: 0, fontSize: '0.85rem' }}>{selected.visitNotes}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Not visited notice */}
-              {!selected.isVisited && (
-                <div style={{
-                  background: 'rgba(239,68,68,0.08)',
-                  border: '1px solid rgba(239,68,68,0.3)',
-                  borderRadius: 8, padding: '10px 14px', marginBottom: 16,
-                  fontSize: '0.85rem', color: '#f87171',
-                  display: 'flex', alignItems: 'center', gap: 8,
-                }}>
-                  <span>⏳</span>
-                  <span>{locale === 'ar' ? 'لم يزر المشرف هذا الطالب بعد.' : 'Supervisor has not visited this student yet.'}</span>
-                </div>
-              )}
-
-              {/* GPS map */}
-              {selected.latitude && selected.longitude && (
-                <div style={{ marginBottom: 16 }}>
-                  <p className="form-label">
-                    {locale === 'ar' ? 'موقع الطالب الجغرافي (GPS)' : "Student's GPS Location"}
-                  </p>
-                  <MapInner lat={selected.latitude} lng={selected.longitude} />
-                </div>
-              )}
-            </div>
-
-            <div className="modal-footer">
-              <button className="btn btn-secondary" onClick={() => setSelected(null)}>
-                {locale === 'ar' ? 'إغلاق' : 'Close'}
-              </button>
-            </div>
+                      <td className="text-end">
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected(r)}>
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>{isRtl ? 'عرض الزيارة' : 'Show Visit'}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        </div>
+
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {filtered.map((r) => (
+              <div key={r._id} className="card !p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-9 w-9 rounded-full bg-[var(--accent-dim)] text-[var(--accent)] flex items-center justify-center font-bold text-sm shrink-0 overflow-hidden">
+                      {r.profileImage ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img src={r.profileImage} alt={r.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                      ) : (
+                        r.name?.charAt(0)
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-[var(--text-primary)] truncate">{r.name}</p>
+                      <p className="text-xs text-[var(--text-muted)]">{r.phone}</p>
+                    </div>
+                  </div>
+                  <StatusBadge variant={r.isVisited ? 'success' : 'error'}>
+                    {r.isVisited ? (isRtl ? 'تمت الزيارة' : 'Visited') : (isRtl ? 'لم تتم الزيارة' : 'Not Visited')}
+                  </StatusBadge>
+                </div>
+
+                <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-1.5 text-xs">
+                  <p className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <Building2 className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                    <span>{r.pharmacyName}</span>
+                  </p>
+                  {r.location && (
+                    <p className="text-[var(--text-muted)] flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <span>{r.location.name} — {r.location.city}</span>
+                    </p>
+                  )}
+                  {r.teacher && (
+                    <p className="text-[var(--accent)] font-medium flex items-center gap-1.5">
+                      <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>{r.teacher.name}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex justify-end">
+                  <button type="button" className="btn btn-secondary btn-sm w-full" onClick={() => setSelected(r)}>
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>{isRtl ? 'عرض الزيارة' : 'Show Visit'}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
       )}
+
+      {/* Detail Modal */}
+      <Modal
+        open={!!selected}
+        onClose={() => setSelected(null)}
+        title={
+          selected
+            ? isRtl
+              ? `تفاصيل الطالب — ${selected.name}`
+              : `Student Details — ${selected.name}`
+            : ''
+        }
+        icon={selected?.isVisited ? CheckCircle2 : Clock}
+        iconTone={selected?.isVisited ? 'emerald' : 'amber'}
+        headerExtra={
+          selected?.isVisited ? (
+            <StatusBadge variant="success">{isRtl ? 'تمت الزيارة' : 'Visited'}</StatusBadge>
+          ) : null
+        }
+        size="lg"
+        footer={
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected(null)}>
+            {isRtl ? 'إغلاق' : 'Close'}
+          </button>
+        }
+      >
+        {selected && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-xl border border-[var(--border-light)] bg-[var(--bg-subtle)] p-4 text-sm">
+              {[
+                [isRtl ? 'الطالب' : 'Student', selected.name],
+                [isRtl ? 'الهاتف' : 'Phone', selected.phone],
+                [isRtl ? 'الجنس' : 'Gender', formatGenderLabel(selected.gender, locale)],
+                [isRtl ? 'الصيدلية' : 'Pharmacy', selected.pharmacyName],
+                [
+                  isRtl ? 'الموقع' : 'Location',
+                  selected.location ? `${selected.location.city}, ${selected.location.name}` : '—',
+                ],
+                [isRtl ? 'المشرف الأكاديمي' : 'Supervisor', selected.teacher?.name || '—'],
+                [
+                  isRtl ? 'الحالة' : 'Status',
+                  selected.status === 'completed' ? (isRtl ? 'مكتمل' : 'Completed') : (isRtl ? 'نشط' : 'Active'),
+                ],
+                [isRtl ? 'شهر التدريب' : 'Month of Training', formatTrainingMonth(selected.startDate, locale) || '—'],
+                [isRtl ? 'أيام التدريب' : 'Training Days', formatTrainingDays(selected.trainingDays, locale)],
+                [
+                  isRtl ? 'ساعات التواجد' : 'Attendance Hours',
+                  formatAttendanceRange(selected.attendanceStart, selected.attendanceEnd, locale),
+                ],
+              ].map(([l, v]) => (
+                <div key={l}>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">{l}</p>
+                  <p className="mt-0.5 font-semibold text-[var(--text-primary)]">{v}</p>
+                </div>
+              ))}
+            </div>
+
+            {selected.isVisited ? (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-4 space-y-2 text-sm">
+                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-semibold">
+                  <Calendar className="h-4 w-4 shrink-0" />
+                  <span>
+                    {isRtl ? 'تاريخ الزيارة: ' : 'Visited on: '}
+                    <strong>{formatDateTime12h(selected.visitDate, locale)}</strong>
+                  </span>
+                </div>
+                {selected.visitTeacherName && (
+                  <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <UserCheck className="h-4 w-4 shrink-0" />
+                    <span>
+                      {isRtl ? 'زار بواسطة: ' : 'Visited by: '}
+                      <strong>{selected.visitTeacherName}</strong>
+                    </span>
+                  </div>
+                )}
+                {selected.visitNotes && (
+                  <div className="mt-2 rounded-lg bg-[var(--bg-card)] border border-[var(--border-light)] p-3">
+                    <p className="text-xs font-semibold text-[var(--text-muted)] mb-1">
+                      {isRtl ? 'ملاحظات الزيارة:' : 'Visit Notes:'}
+                    </p>
+                    <p className="text-sm text-[var(--text-primary)]">{selected.visitNotes}</p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="alert alert-error">
+                <Clock className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{isRtl ? 'لم يزر المشرف هذا الطالب بعد.' : 'Supervisor has not visited this student yet.'}</span>
+              </div>
+            )}
+
+            {selected.latitude && selected.longitude && (
+              <div>
+                <p className="form-label mb-2">
+                  {isRtl ? 'موقع الطالب الجغرافي (GPS)' : "Student's GPS Location"}
+                </p>
+                <MapInner lat={selected.latitude} lng={selected.longitude} />
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

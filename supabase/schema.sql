@@ -46,9 +46,14 @@ CREATE TABLE IF NOT EXISTS students (
   attendance_start TEXT DEFAULT NULL,
   attendance_end TEXT DEFAULT NULL,
   pharmacy_notes TEXT DEFAULT '',
+  training_days TEXT[] DEFAULT '{}',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Ensure training_days column exists if table was already created
+ALTER TABLE IF EXISTS public.students 
+ADD COLUMN IF NOT EXISTS training_days TEXT[] DEFAULT '{}';
 
 -- 4. TEACHERS
 CREATE TABLE IF NOT EXISTS teachers (

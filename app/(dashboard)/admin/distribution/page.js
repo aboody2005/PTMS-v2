@@ -3,9 +3,28 @@ import { useEffect, useState, useMemo } from 'react';
 import { api } from '@/utils/api';
 import toast from 'react-hot-toast';
 import { useTranslation } from '@/context/LanguageContext';
+import PageHeader from '@/components/ui/PageHeader';
+import StatusBadge from '@/components/ui/StatusBadge';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import EmptyState from '@/components/ui/EmptyState';
+import SearchInput from '@/components/ui/SearchInput';
+import { PageLoader } from '@/components/ui/LoadingState';
+import { getTrainingMonthKey } from '@/utils/trainingFormat';
+import {
+  ArrowLeftRight,
+  UserCheck,
+  MapPin,
+  Building2,
+  GraduationCap,
+  Lock,
+  ClipboardList,
+  Loader2,
+  Check,
+} from 'lucide-react';
 
 export default function StudentDistribution() {
   const { locale, t } = useTranslation();
+  const isRtl = locale === 'ar';
   const [teachers, setTeachers] = useState([]);
   const [students, setStudents] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -17,7 +36,11 @@ export default function StudentDistribution() {
   const [monthFilter, setMonthFilter] = useState('');
   const [assignmentFilter, setAssignmentFilter] = useState('');
 
-  // Helper functions to get IDs
+  // Confirmation modal states
+  const [releaseTarget, setReleaseTarget] = useState(null); // { studentId, studentName, currentTeacherName }
+  const [releasing, setReleasing] = useState(false);
+  const [applyConfirmUpdates, setApplyConfirmUpdates] = useState(null);
+
   const getStudentLocationId = (s) => {
     if (!s.locationId) return '';
     if (typeof s.locationId === 'object') return String(s.locationId._id || '');
@@ -30,22 +53,10 @@ export default function StudentDistribution() {
     return String(s.teacherId);
   };
 
-  const getStudentMonth = (s) => {
-    if (!s.startDate) return 'not_set';
-    try {
-      const month = new Date(s.startDate).getMonth();
-      if (month === 6) return 'july';
-      if (month === 7) return 'august';
-    } catch {}
-    if (s.startDate.includes('-07-')) return 'july';
-    if (s.startDate.includes('-08-')) return 'august';
-    return 'other';
-  };
-
   const filteredStudents = useMemo(() => {
     let result = students;
     if (monthFilter) {
-      result = result.filter((s) => getStudentMonth(s) === monthFilter);
+      result = result.filter((s) => getTrainingMonthKey(s.startDate) === monthFilter);
     }
     if (assignmentFilter) {
       if (assignmentFilter === 'assigned') {
@@ -57,13 +68,12 @@ export default function StudentDistribution() {
     return result;
   }, [students, monthFilter, assignmentFilter]);
 
-  // Fetch initial data
   const loadData = async () => {
     setLoading(true);
     try {
       const [tRes, sRes, lRes] = await Promise.all([
         api.teachers.list(),
-        api.students.list({ limit: 10000 }),
+        api.students.list({ limit: 10000, includeAvatar: false }),
         api.locations.list({ all: true }),
       ]);
       setTeachers(tRes.teachers || []);
@@ -71,156 +81,111 @@ export default function StudentDistribution() {
       setLocations(lRes.locations || []);
       return { teachers: tRes.teachers || [], students: sRes.students || [] };
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل تحميل البيانات' : 'Failed to load data');
+      toast.error(isRtl ? 'فشل تحميل البيانات' : 'Failed to load data');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    Promise.resolve().then(() => {
+      loadData();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Count how many students are in each pharmacy
   const studentCountByPharmacy = useMemo(() => {
     const counts = {};
     filteredStudents.forEach((s) => {
       const locId = getStudentLocationId(s);
-      if (locId) {
-        counts[locId] = (counts[locId] || 0) + 1;
-      }
+      if (locId) counts[locId] = (counts[locId] || 0) + 1;
     });
     return counts;
   }, [filteredStudents]);
 
-  // Group locations by city
   const locationsByCity = useMemo(() => {
     const groups = {};
     locations.forEach((loc) => {
       if (!loc.isActive) return;
-
-      // If monthFilter or assignmentFilter is selected, only show locations with students matching the filters
       if (monthFilter || assignmentFilter) {
         const studentCount = studentCountByPharmacy[loc._id] || 0;
         if (studentCount === 0) return;
       }
-
-      const city = loc.city || (locale === 'ar' ? 'غير محدد' : 'Unspecified');
+      const city = loc.city || (isRtl ? 'غير محدد' : 'Unspecified');
       if (!groups[city]) groups[city] = [];
       groups[city].push(loc);
     });
     return groups;
-  }, [locations, locale, monthFilter, assignmentFilter, studentCountByPharmacy]);
+  }, [locations, isRtl, monthFilter, assignmentFilter, studentCountByPharmacy]);
 
-  // Compute stats for each teacher (how many students assigned to them)
   const teacherStats = useMemo(() => {
     const stats = {};
     filteredStudents.forEach((s) => {
       const tId = getStudentTeacherId(s);
-      if (tId) {
-        stats[tId] = (stats[tId] || 0) + 1;
-      }
+      if (tId) stats[tId] = (stats[tId] || 0) + 1;
     });
     return stats;
   }, [filteredStudents]);
 
-  // Handle teacher selection
-  const selectTeacher = (teacher) => {
-    setSelectedTeacher(teacher);
-    // Find all students currently assigned to this teacher and check them
+  const recomputePrechecked = (teacherObj, list) => {
+    if (!teacherObj) {
+      setCheckedStudents(new Set());
+      return;
+    }
     const prechecked = new Set();
-    filteredStudents.forEach((s) => {
-      if (getStudentTeacherId(s) === teacher._id) {
+    list.forEach((s) => {
+      if (getStudentTeacherId(s) === teacherObj._id) {
         prechecked.add(s._id);
       }
     });
     setCheckedStudents(prechecked);
   };
 
+  const selectTeacher = (teacher) => {
+    setSelectedTeacher(teacher);
+    recomputePrechecked(teacher, filteredStudents);
+  };
+
   const handleMonthFilterChange = (val) => {
     setMonthFilter(val);
-    if (selectedTeacher) {
-      const prechecked = new Set();
-      let nextFiltered = students;
-      if (val) {
-        nextFiltered = nextFiltered.filter((s) => getStudentMonth(s) === val);
-      }
-      if (assignmentFilter) {
-        if (assignmentFilter === 'assigned') {
-          nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
-        } else if (assignmentFilter === 'unassigned') {
-          nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
-        }
-      }
-      nextFiltered.forEach((s) => {
-        if (getStudentTeacherId(s) === selectedTeacher._id) {
-          prechecked.add(s._id);
-        }
-      });
-      setCheckedStudents(prechecked);
-    } else {
-      setCheckedStudents(new Set());
-    }
+    let nextFiltered = students;
+    if (val) nextFiltered = nextFiltered.filter((s) => getTrainingMonthKey(s.startDate) === val);
+    if (assignmentFilter === 'assigned') nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
+    else if (assignmentFilter === 'unassigned') nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
+    recomputePrechecked(selectedTeacher, nextFiltered);
   };
 
   const handleAssignmentFilterChange = (val) => {
     setAssignmentFilter(val);
-    if (selectedTeacher) {
-      const prechecked = new Set();
-      let nextFiltered = students;
-      if (monthFilter) {
-        nextFiltered = nextFiltered.filter((s) => getStudentMonth(s) === monthFilter);
-      }
-      if (val) {
-        if (val === 'assigned') {
-          nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
-        } else if (val === 'unassigned') {
-          nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
-        }
-      }
-      nextFiltered.forEach((s) => {
-        if (getStudentTeacherId(s) === selectedTeacher._id) {
-          prechecked.add(s._id);
-        }
-      });
-      setCheckedStudents(prechecked);
-    } else {
-      setCheckedStudents(new Set());
-    }
+    let nextFiltered = students;
+    if (monthFilter) nextFiltered = nextFiltered.filter((s) => getTrainingMonthKey(s.startDate) === monthFilter);
+    if (val === 'assigned') nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
+    else if (val === 'unassigned') nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
+    recomputePrechecked(selectedTeacher, nextFiltered);
   };
 
-  // Toggle single student selection
   const handleToggleStudent = (studentId) => {
     setCheckedStudents((prev) => {
       const next = new Set(prev);
-      if (next.has(studentId)) {
-        next.delete(studentId);
-      } else {
-        next.add(studentId);
-      }
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
       return next;
     });
   };
 
-  // Toggle all eligible students in a pharmacy
   const handleTogglePharmacy = (eligibleStudents) => {
     const allChecked = eligibleStudents.every((s) => checkedStudents.has(s._id));
     setCheckedStudents((prev) => {
       const next = new Set(prev);
       eligibleStudents.forEach((s) => {
-        if (allChecked) {
-          next.delete(s._id);
-        } else {
-          next.add(s._id);
-        }
+        if (allChecked) next.delete(s._id);
+        else next.add(s._id);
       });
       return next;
     });
   };
 
-  // Toggle all eligible students in a city
   const handleToggleCity = (cityPharmacies) => {
-    // Collect all eligible students in this city
     const cityEligibleStudents = [];
     cityPharmacies.forEach((loc) => {
       const locStudents = filteredStudents.filter((s) => getStudentLocationId(s) === loc._id);
@@ -234,81 +199,58 @@ export default function StudentDistribution() {
     setCheckedStudents((prev) => {
       const next = new Set(prev);
       cityEligibleStudents.forEach((s) => {
-        if (allChecked) {
-          next.delete(s._id);
-        } else {
-          next.add(s._id);
-        }
+        if (allChecked) next.delete(s._id);
+        else next.add(s._id);
       });
       return next;
     });
   };
 
-  // Release student from their current teacher (unassign)
-  const handleReleaseStudent = async (studentId, studentName, currentTeacherName) => {
-    const confirmMsg = locale === 'ar'
-      ? `هل أنت متأكد من إلغاء تعيين الطالب ${studentName} من المشرف ${currentTeacherName || 'السابق'}؟`
-      : `Are you sure you want to unassign ${studentName} from supervisor ${currentTeacherName || 'previous'}?`;
-    if (!window.confirm(confirmMsg)) return;
-
+  const executeReleaseStudent = async () => {
+    if (!releaseTarget) return;
+    const { studentId, studentName } = releaseTarget;
+    setReleasing(true);
     try {
       await api.students.update(studentId, { teacherId: null });
       toast.success(
-        locale === 'ar'
+        isRtl
           ? `تم إلغاء تعيين الطالب ${studentName} بنجاح.`
           : `Successfully unassigned ${studentName}.`
       );
+      setReleaseTarget(null);
       const data = await loadData();
       if (selectedTeacher) {
         const latestTeachers = data?.teachers || teachers;
         const latestStudents = data?.students || students;
-        const updatedTeacher = latestTeachers.find(t => t._id === selectedTeacher._id) || selectedTeacher;
+        const updatedTeacher = latestTeachers.find((tc) => tc._id === selectedTeacher._id) || selectedTeacher;
         setSelectedTeacher(updatedTeacher);
 
-        const prechecked = new Set();
         let nextFiltered = latestStudents;
-        if (monthFilter) {
-          nextFiltered = nextFiltered.filter((s) => getStudentMonth(s) === monthFilter);
-        }
-        if (assignmentFilter) {
-          if (assignmentFilter === 'assigned') {
-            nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
-          } else if (assignmentFilter === 'unassigned') {
-            nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
-          }
-        }
-        nextFiltered.forEach((s) => {
-          if (getStudentTeacherId(s) === updatedTeacher._id) {
-            prechecked.add(s._id);
-          }
-        });
-        setCheckedStudents(prechecked);
+        if (monthFilter) nextFiltered = nextFiltered.filter((s) => getTrainingMonthKey(s.startDate) === monthFilter);
+        if (assignmentFilter === 'assigned') nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
+        else if (assignmentFilter === 'unassigned') nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
+        recomputePrechecked(updatedTeacher, nextFiltered);
       }
-    } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل إلغاء تعيين الطالب' : 'Failed to unassign student');
+    } catch {
+      toast.error(isRtl ? 'فشل إلغاء تعيين الطالب' : 'Failed to unassign student');
+    } finally {
+      setReleasing(false);
     }
   };
 
-  // Save the student assignment distribution
-  const handleApplyDistribution = async () => {
+  const handleApplyDistribution = () => {
     if (!selectedTeacher) return;
 
     const updates = [];
-    
     filteredStudents.forEach((s) => {
       const currentTeacherId = getStudentTeacherId(s);
-
-      // Eligible student check (unassigned or currently assigned to this teacher)
       const isEligible = !currentTeacherId || currentTeacherId === selectedTeacher._id;
-
       if (isEligible) {
         if (checkedStudents.has(s._id)) {
-          // If not currently assigned, assign them
           if (currentTeacherId !== selectedTeacher._id) {
             updates.push({ studentId: s._id, teacherId: selectedTeacher._id });
           }
         } else {
-          // If currently assigned but now unchecked, unassign them
           if (currentTeacherId === selectedTeacher._id) {
             updates.push({ studentId: s._id, teacherId: null });
           }
@@ -317,172 +259,130 @@ export default function StudentDistribution() {
     });
 
     if (updates.length === 0) {
-      toast(locale === 'ar' ? 'لم يتم إجراء أي تغييرات.' : 'No changes were made.', { icon: 'ℹ️' });
+      toast(isRtl ? 'لم يتم إجراء أي تغييرات.' : 'No changes were made.');
       return;
     }
+    setApplyConfirmUpdates(updates);
+  };
 
-    const confirmMsg = locale === 'ar'
-      ? `سيتم تحديث تعيين ${updates.length} طالب للمشرف ${selectedTeacher.name}. هل أنت متأكد؟`
-      : `This will update the assignment of ${updates.length} student(s) for supervisor ${selectedTeacher.name}. Are you sure?`;
-
-    if (!window.confirm(confirmMsg)) return;
-
+  const executeApplyDistribution = async () => {
+    if (!selectedTeacher || !applyConfirmUpdates) return;
+    const updates = applyConfirmUpdates;
     setApplying(true);
     try {
-      // Execute all updates in parallel
       await Promise.all(
         updates.map((upd) => api.students.update(upd.studentId, { teacherId: upd.teacherId }))
       );
 
       toast.success(
-        locale === 'ar'
-          ? `✅ تم تطبيق التوزيع بنجاح! تم تحديث ${updates.length} طالب.`
-          : `✅ Distribution applied successfully! Updated ${updates.length} student(s).`
+        isRtl
+          ? `تم تطبيق التوزيع بنجاح! تم تحديث ${updates.length} طالب.`
+          : `Distribution applied successfully! Updated ${updates.length} student(s).`
       );
+      setApplyConfirmUpdates(null);
 
-      // Reload data to reflect changes
       const data = await loadData();
-
-      // Refresh selection state with updated data
       const latestTeachers = data?.teachers || teachers;
       const latestStudents = data?.students || students;
-      const updatedTeacher = latestTeachers.find(t => t._id === selectedTeacher._id) || selectedTeacher;
+      const updatedTeacher = latestTeachers.find((tc) => tc._id === selectedTeacher._id) || selectedTeacher;
       setSelectedTeacher(updatedTeacher);
 
-      const prechecked = new Set();
       let nextFiltered = latestStudents;
-      if (monthFilter) {
-        nextFiltered = nextFiltered.filter((s) => getStudentMonth(s) === monthFilter);
-      }
-      if (assignmentFilter) {
-        if (assignmentFilter === 'assigned') {
-          nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
-        } else if (assignmentFilter === 'unassigned') {
-          nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
-        }
-      }
-      nextFiltered.forEach((s) => {
-        if (getStudentTeacherId(s) === updatedTeacher._id) {
-          prechecked.add(s._id);
-        }
-      });
-      setCheckedStudents(prechecked);
-    } catch (err) {
-      toast.error(locale === 'ar' ? 'حدث خطأ أثناء حفظ التوزيع' : 'An error occurred while saving distribution');
+      if (monthFilter) nextFiltered = nextFiltered.filter((s) => getStudentMonth(s) === monthFilter);
+      if (assignmentFilter === 'assigned') nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
+      else if (assignmentFilter === 'unassigned') nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
+      recomputePrechecked(updatedTeacher, nextFiltered);
+    } catch {
+      toast.error(isRtl ? 'حدث خطأ أثناء حفظ التوزيع' : 'An error occurred while saving distribution');
     } finally {
       setApplying(false);
     }
   };
 
-  // Filter teachers list by search input
   const filteredTeachers = useMemo(() => {
-    return teachers.filter((t) =>
-      t.name?.toLowerCase().includes(teacherSearch.toLowerCase()) ||
-      t.profile?.specialty?.toLowerCase().includes(teacherSearch.toLowerCase()) ||
-      t.profile?.department?.toLowerCase().includes(teacherSearch.toLowerCase())
+    return teachers.filter(
+      (tc) =>
+        tc.name?.toLowerCase().includes(teacherSearch.toLowerCase()) ||
+        tc.profile?.specialty?.toLowerCase().includes(teacherSearch.toLowerCase()) ||
+        tc.profile?.department?.toLowerCase().includes(teacherSearch.toLowerCase())
     );
   }, [teachers, teacherSearch]);
 
-  // Compute list of students currently checked to be assigned to this teacher
   const affectedStudentsList = useMemo(() => {
     if (!selectedTeacher) return [];
     return filteredStudents.filter((s) => checkedStudents.has(s._id));
   }, [filteredStudents, selectedTeacher, checkedStudents]);
 
-  if (loading) {
-    return (
-      <div className="flex-center" style={{ height: '400px' }}>
-        <div className="spinner" />
-      </div>
-    );
-  }
+  if (loading) return <PageLoader />;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Header */}
-      <div className="page-header flex-between" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1>{t('sideDistribution')}</h1>
-          <p className="text-muted">
-            {locale === 'ar'
-              ? 'توزيع وتعيين المشرفين الأكاديميين على الطلاب بشكل جماعي بناءً على مواقع صيدليات التدريب.'
-              : 'Bulk assign academic supervisors to students based on training pharmacy locations.'}
-          </p>
-        </div>
-
-        {/* Filters Group */}
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-          {/* Month Filter Dropdown */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <label style={{ fontWeight: 600, fontSize: '0.9rem', margin: 0 }}>
-              {locale === 'ar' ? 'شهر التدريب:' : 'Training Month:'}
-            </label>
-            <select 
-              className="form-control" 
-              style={{ width: 180 }} 
-              value={monthFilter} 
+    <div className="space-y-6">
+      <PageHeader
+        title={t('sideDistribution')}
+        description={
+          isRtl
+            ? 'توزيع وتعيين المشرفين الأكاديميين على الطلاب بشكل جماعي بناءً على مواقع صيدليات التدريب.'
+            : 'Bulk assign academic supervisors to students based on training pharmacy locations.'
+        }
+        icon={ArrowLeftRight}
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              className="form-control w-44"
+              value={monthFilter}
               onChange={(e) => handleMonthFilterChange(e.target.value)}
+              aria-label={isRtl ? 'شهر التدريب' : 'Training Month'}
             >
-              <option value="">{locale === 'ar' ? 'كل شهور التدريب' : 'All Training Months'}</option>
-              <option value="july">{locale === 'ar' ? 'شهر السابع' : 'July (Month 7)'}</option>
-              <option value="august">{locale === 'ar' ? 'شهر الثامن' : 'August (Month 8)'}</option>
+              <option value="">{isRtl ? 'كل شهور التدريب' : 'All Training Months'}</option>
+              <option value="july">{isRtl ? 'شهر السابع' : 'July (Month 7)'}</option>
+              <option value="august">{isRtl ? 'شهر الثامن' : 'August (Month 8)'}</option>
             </select>
-          </div>
 
-          {/* Assignment Filter Dropdown */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <label style={{ fontWeight: 600, fontSize: '0.9rem', margin: 0 }}>
-              {locale === 'ar' ? 'حالة التعيين:' : 'Assignment:'}
-            </label>
-            <select 
-              className="form-control" 
-              style={{ width: 180 }} 
-              value={assignmentFilter} 
+            <select
+              className="form-control w-44"
+              value={assignmentFilter}
               onChange={(e) => handleAssignmentFilterChange(e.target.value)}
+              aria-label={isRtl ? 'حالة التعيين' : 'Assignment Status'}
             >
-              <option value="">{locale === 'ar' ? 'كل الطلاب' : 'All Students'}</option>
-              <option value="assigned">{locale === 'ar' ? 'معين' : 'Assigned'}</option>
-              <option value="unassigned">{locale === 'ar' ? 'غير معين' : 'Unassigned'}</option>
+              <option value="">{isRtl ? 'كل الطلاب' : 'All Students'}</option>
+              <option value="assigned">{isRtl ? 'معين' : 'Assigned'}</option>
+              <option value="unassigned">{isRtl ? 'غير معين' : 'Unassigned'}</option>
             </select>
           </div>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Teachers Table Panel (Top / Full-Width) */}
-      <div className="card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-          <h3 style={{ margin: 0 }}>{locale === 'ar' ? 'قائمة المشرفين' : 'Supervisors List'}</h3>
-          
-          {/* Search bar */}
-          <div className="search-bar" style={{ maxWidth: '300px', width: '100%' }}>
-            <span className="search-icon">🔍</span>
-            <input
-              className="form-control"
-              placeholder={locale === 'ar' ? 'البحث عن مشرف...' : 'Search supervisor...'}
-              value={teacherSearch}
-              onChange={(e) => setTeacherSearch(e.target.value)}
-              style={{ paddingInlineStart: '36px' }}
-            />
-          </div>
+      {/* Supervisors Table Panel */}
+      <div className="card !p-0 overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-[var(--border-light)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 className="text-base font-bold text-[var(--text-primary)]">
+            {isRtl ? 'قائمة المشرفين' : 'Supervisors List'}
+          </h3>
+          <SearchInput
+            className="w-full sm:w-72"
+            placeholder={isRtl ? 'البحث عن مشرف...' : 'Search supervisor...'}
+            value={teacherSearch}
+            onChange={setTeacherSearch}
+          />
         </div>
 
-        <div className="table-wrapper" style={{ overflowX: 'auto' }}>
+        <div className="overflow-x-auto">
           <table>
             <thead>
               <tr>
-                <th style={{ width: '60px', textAlign: 'center' }}>#</th>
-                <th style={{ textAlign: 'center' }}>{locale === 'ar' ? 'الاسم' : 'Name'}</th>
-                <th style={{ textAlign: 'center' }}>{locale === 'ar' ? 'القسم' : 'Department'}</th>
-                <th style={{ textAlign: 'center' }}>{locale === 'ar' ? 'التخصص' : 'Specialty'}</th>
-                <th style={{ width: '150px', textAlign: 'center' }}>{locale === 'ar' ? 'الطلاب المعينون' : 'Assigned Students'}</th>
-                <th style={{ width: '150px', textAlign: 'center' }}>{locale === 'ar' ? 'الإجراء' : 'Action'}</th>
+                <th className="w-12 text-center">#</th>
+                <th>{isRtl ? 'الاسم' : 'Name'}</th>
+                <th>{isRtl ? 'القسم' : 'Department'}</th>
+                <th>{isRtl ? 'التخصص' : 'Specialty'}</th>
+                <th className="text-center">{isRtl ? 'الطلاب المعينون' : 'Assigned Students'}</th>
+                <th className="text-end">{isRtl ? 'الإجراء' : 'Action'}</th>
               </tr>
             </thead>
             <tbody>
               {filteredTeachers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
-                    {locale === 'ar' ? 'لا يوجد مشرفين مطابقين للبحث.' : 'No matching supervisors.'}
+                  <td colSpan={6} className="py-10 text-center text-sm text-[var(--text-muted)]">
+                    {isRtl ? 'لا يوجد مشرفين مطابقين للبحث.' : 'No matching supervisors.'}
                   </td>
                 </tr>
               ) : (
@@ -493,36 +393,31 @@ export default function StudentDistribution() {
                     <tr
                       key={teacher._id}
                       onClick={() => selectTeacher(teacher)}
-                      style={{
-                        cursor: 'pointer',
-                        background: isSelected ? 'var(--bg-hover)' : 'transparent',
-                        outline: isSelected ? '2px solid var(--accent)' : 'none',
-                        transition: 'all 0.15s ease'
-                      }}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected ? 'bg-[var(--accent-dim)]' : ''
+                      }`}
                     >
-                      <td className="text-muted" style={{ textAlign: 'center' }}>{idx + 1}</td>
-                      <td style={{ fontWeight: 600, textAlign: 'center' }}>👨‍🏫 {teacher.name}</td>
-                      <td style={{ textAlign: 'center' }}>{teacher.profile?.department || '—'}</td>
-                      <td style={{ textAlign: 'center' }}>{teacher.profile?.specialty || '—'}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span
-                          className="badge"
-                          style={{
-                            background: assignedCount > 0 ? 'var(--accent-dim)' : 'var(--border)',
-                            color: assignedCount > 0 ? 'var(--accent)' : 'var(--text-muted)',
-                            fontWeight: 700
-                          }}
-                        >
-                          {assignedCount} {locale === 'ar' ? 'طالب' : 'students'}
-                        </span>
+                      <td className="text-center text-[var(--text-muted)] tabular-nums">{idx + 1}</td>
+                      <td>
+                        <div className="flex items-center gap-2.5 font-semibold text-[var(--text-primary)]">
+                          <UserCheck className="h-4 w-4 text-[var(--accent)] shrink-0" />
+                          <span>{teacher.name}</span>
+                        </div>
                       </td>
-                      <td style={{ textAlign: 'center' }}>
+                      <td className="text-sm text-[var(--text-secondary)]">{teacher.profile?.department || '—'}</td>
+                      <td className="text-sm text-[var(--text-secondary)]">{teacher.profile?.specialty || '—'}</td>
+                      <td className="text-center">
+                        <StatusBadge variant={assignedCount > 0 ? 'indigo' : 'neutral'}>
+                          {assignedCount} {isRtl ? 'طالب' : 'students'}
+                        </StatusBadge>
+                      </td>
+                      <td className="text-end">
                         <button
                           type="button"
-                          className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ minWidth: '80px' }}
+                          className={`btn btn-sm min-w-[84px] ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
                         >
-                          {isSelected ? (locale === 'ar' ? 'محدد' : 'Selected') : (locale === 'ar' ? 'تحديد' : 'Select')}
+                          {isSelected && <Check className="h-3.5 w-3.5" />}
+                          <span>{isSelected ? (isRtl ? 'محدد' : 'Selected') : (isRtl ? 'تحديد' : 'Select')}</span>
                         </button>
                       </td>
                     </tr>
@@ -534,65 +429,52 @@ export default function StudentDistribution() {
         </div>
       </div>
 
-      {/* Locations Selection Panel (Bottom / Full-Width when selected) */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        
-        {!selectedTeacher ? (
-          <div className="card flex-center" style={{ padding: '60px 24px', textAlign: 'center', minHeight: '200px' }}>
-            <div style={{ fontSize: '3rem', marginBottom: '16px' }}>🔄</div>
-            <h4>{t('distribSelectTeacherPrompt')}</h4>
-            <p className="text-muted" style={{ fontSize: '0.9rem', marginTop: '6px', maxWidth: '400px' }}>
-              {locale === 'ar'
+      {/* Distribution Workspace */}
+      {!selectedTeacher ? (
+        <div className="card">
+          <EmptyState
+            icon={ArrowLeftRight}
+            title={t('distribSelectTeacherPrompt')}
+            description={
+              isRtl
                 ? 'اختر مشرفاً من الجدول أعلاه لعرض وتوزيع الصيدليات والمواقع الطلابية الخاصة به.'
-                : 'Select a supervisor from the table above to manage and distribute their student pharmacies and locations.'}
-            </p>
-          </div>
-        ) : (
-          <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            
-            {/* Selected Teacher Info Banner */}
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '16px',
-              padding: '16px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-secondary)',
-              borderLeft: '4px solid var(--accent)'
-            }}>
-              <div style={{
-                width: '48px', height: '48px', borderRadius: '50%',
-                background: 'var(--accent-dim)', color: 'var(--accent)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontWeight: 800, fontSize: '1.2rem'
-              }}>
-                {selectedTeacher.name?.charAt(0).toUpperCase()}
-              </div>
-              <div>
-                <h4 style={{ margin: 0 }}>
-                  {locale === 'ar' ? `توزيع الصيدليات للمشرف: ${selectedTeacher.name}` : `Distribution for Supervisor: ${selectedTeacher.name}`}
-                </h4>
-                <p className="text-muted" style={{ margin: '4px 0 0', fontSize: '0.82rem' }}>
-                  {selectedTeacher.profile?.department || (locale === 'ar' ? 'لا يوجد قسم' : 'No department')}
-                </p>
-              </div>
+                : 'Select a supervisor from the table above to manage and distribute their student pharmacies and locations.'
+            }
+          />
+        </div>
+      ) : (
+        <div className="card space-y-6">
+          {/* Selected Teacher Banner */}
+          <div className="flex items-center gap-4 rounded-xl border border-indigo-500/25 bg-[var(--accent-dim)] p-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white font-extrabold text-lg">
+              {selectedTeacher.name?.charAt(0).toUpperCase()}
             </div>
+            <div className="min-w-0">
+              <h4 className="text-base font-bold text-[var(--text-primary)]">
+                {isRtl ? `توزيع الصيدليات للمشرف: ${selectedTeacher.name}` : `Distribution for Supervisor: ${selectedTeacher.name}`}
+              </h4>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                {selectedTeacher.profile?.department || (isRtl ? 'لا يوجد قسم' : 'No department')}
+              </p>
+            </div>
+          </div>
 
-            {/* Locations List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <h3 style={{ borderBottom: '1px solid var(--border)', paddingBottom: '10px' }}>
-                {t('distribLocations')}
-              </h3>
+          {/* Cities & Pharmacies Tree */}
+          <div className="space-y-4">
+            <h3 className="text-base font-bold text-[var(--text-primary)] pb-2 border-b border-[var(--border-light)]">
+              {t('distribLocations')}
+            </h3>
 
-              {Object.keys(locationsByCity).length === 0 ? (
-                <p className="text-muted" style={{ textAlign: 'center', padding: '32px' }}>
-                  {locale === 'ar' ? 'لا توجد مواقع نشطة مضافة في النظام.' : 'No active locations in the system.'}
-                </p>
-              ) : (
-                Object.keys(locationsByCity).sort().map((city) => {
+            {Object.keys(locationsByCity).length === 0 ? (
+              <EmptyState
+                icon={MapPin}
+                title={isRtl ? 'لا توجد مواقع نشطة مضافة في النظام.' : 'No active locations in the system.'}
+              />
+            ) : (
+              Object.keys(locationsByCity)
+                .sort()
+                .map((city) => {
                   const cityPharmacies = locationsByCity[city];
-                  
-                  // Extract all eligible students across this entire city
                   const cityEligibleStudents = [];
                   cityPharmacies.forEach((loc) => {
                     const locStudents = filteredStudents.filter((s) => getStudentLocationId(s) === loc._id);
@@ -602,36 +484,20 @@ export default function StudentDistribution() {
                     cityEligibleStudents.push(...eligible);
                   });
 
-                  const allCityChecked = cityEligibleStudents.length > 0 && cityEligibleStudents.every((s) => checkedStudents.has(s._id));
-                  const someCityChecked = cityEligibleStudents.some((s) => checkedStudents.has(s._id)) && !allCityChecked;
-
-                  // Count checked students in this city
+                  const allCityChecked =
+                    cityEligibleStudents.length > 0 && cityEligibleStudents.every((s) => checkedStudents.has(s._id));
+                  const someCityChecked =
+                    cityEligibleStudents.some((s) => checkedStudents.has(s._id)) && !allCityChecked;
                   const cityCheckedCount = cityEligibleStudents.filter((s) => checkedStudents.has(s._id)).length;
 
                   return (
                     <div
                       key={city}
-                      style={{
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border)',
-                        overflow: 'hidden',
-                        background: 'var(--bg-secondary)',
-                        marginBottom: '10px'
-                      }}
+                      className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden"
                     >
                       {/* City Header */}
-                      <div
-                        style={{
-                          padding: '12px 16px',
-                          background: 'var(--bg-hover)',
-                          borderBottom: '1px solid var(--border)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '12px'
-                        }}
-                      >
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: 0, fontWeight: 700, cursor: 'pointer' }}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border)]">
+                        <label className="inline-flex items-center gap-2.5 font-bold text-sm text-[var(--text-primary)] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={allCityChecked}
@@ -639,43 +505,40 @@ export default function StudentDistribution() {
                               if (el) el.indeterminate = someCityChecked;
                             }}
                             onChange={() => handleToggleCity(cityPharmacies)}
-                            style={{ width: '18px', height: '18px', accentColor: 'var(--accent)' }}
+                            className="h-4.5 w-4.5 rounded accent-indigo-600 cursor-pointer"
                           />
-                          <span>📍 {city}</span>
+                          <MapPin className="h-4 w-4 text-[var(--accent)]" />
+                          <span>{city}</span>
                         </label>
-
-                        <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                          {cityCheckedCount} {locale === 'ar' ? 'طالب محدد' : 'students selected'}
-                        </span>
+                        <StatusBadge variant="neutral">
+                          {cityCheckedCount} {isRtl ? 'طالب محدد' : 'students selected'}
+                        </StatusBadge>
                       </div>
 
-                      {/* Pharmacies List */}
-                      <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {/* Pharmacies */}
+                      <div className="p-3 sm:p-4 space-y-2.5">
                         {cityPharmacies.map((loc) => {
                           const studentCount = studentCountByPharmacy[loc._id] || 0;
-                          const locStudents = filteredStudents.filter(s => getStudentLocationId(s) === loc._id);
-
+                          const locStudents = filteredStudents.filter((s) => getStudentLocationId(s) === loc._id);
                           const eligibleStudents = locStudents.filter(
                             (s) => !getStudentTeacherId(s) || getStudentTeacherId(s) === selectedTeacher._id
                           );
-                          const isPharmacyChecked = eligibleStudents.length > 0 && eligibleStudents.every(s => checkedStudents.has(s._id));
-                          const isPharmacySomeChecked = eligibleStudents.some(s => checkedStudents.has(s._id)) && !isPharmacyChecked;
+                          const isPharmacyChecked =
+                            eligibleStudents.length > 0 && eligibleStudents.every((s) => checkedStudents.has(s._id));
+                          const isPharmacySomeChecked =
+                            eligibleStudents.some((s) => checkedStudents.has(s._id)) && !isPharmacyChecked;
 
                           return (
                             <div
                               key={loc._id}
-                              style={{
-                                padding: '8px 12px',
-                                borderRadius: '8px',
-                                background: isPharmacyChecked ? 'rgba(0, 210, 196, 0.03)' : 'transparent',
-                                border: isPharmacyChecked ? '1px solid var(--accent)' : '1px solid transparent',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '6px'
-                              }}
+                              className={`rounded-xl border p-3 transition-colors space-y-2.5 ${
+                                isPharmacyChecked
+                                  ? 'border-[var(--accent)] bg-[var(--accent-dim)]/30'
+                                  : 'border-[var(--border-light)] bg-[var(--bg-card)]'
+                              }`}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: 0, cursor: 'pointer', flex: 1, minWidth: 0 }}>
+                              <div className="flex items-center justify-between gap-3">
+                                <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
                                   <input
                                     type="checkbox"
                                     checked={isPharmacyChecked}
@@ -683,117 +546,79 @@ export default function StudentDistribution() {
                                       if (el) el.indeterminate = isPharmacySomeChecked;
                                     }}
                                     onChange={() => handleTogglePharmacy(eligibleStudents)}
-                                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent)' }}
+                                    className="h-4 w-4 rounded accent-indigo-600 cursor-pointer shrink-0"
                                   />
-                                  <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    🏥 {loc.name}
+                                  <Building2 className="h-4 w-4 text-[var(--text-muted)] shrink-0" />
+                                  <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                                    {loc.name}
                                   </span>
                                 </label>
-
-                                <span
-                                  className="badge"
-                                  style={{
-                                    background: studentCount > 0 ? 'rgba(16, 185, 129, 0.12)' : 'var(--bg-hover)',
-                                    color: studentCount > 0 ? 'var(--green)' : 'var(--text-muted)',
-                                    fontSize: '0.75rem'
-                                  }}
-                                >
-                                  {studentCount} {locale === 'ar' ? 'طالب' : 'students'}
-                                </span>
+                                <StatusBadge variant={studentCount > 0 ? 'success' : 'neutral'}>
+                                  {studentCount} {isRtl ? 'طالب' : 'students'}
+                                </StatusBadge>
                               </div>
 
-                              {/* Student Checklist list (visible for all students in this pharmacy) */}
                               {locStudents.length > 0 && (
-                                <div
-                                  style={{
-                                    marginInlineStart: '24px',
-                                    padding: '8px 12px',
-                                    borderRadius: '6px',
-                                    background: 'var(--bg-secondary)',
-                                    border: '1px dashed var(--border)',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '8px'
-                                  }}
-                                >
+                                <div className="ms-6 rounded-lg border border-dashed border-[var(--border)] bg-[var(--bg-subtle)]/60 p-2.5 space-y-2">
                                   {locStudents.map((st) => {
                                     const stTeacherId = getStudentTeacherId(st);
                                     const stTeacherName = st.teacherId?.name || st.teacherId || '';
                                     const isSelfAssigned = stTeacherId === selectedTeacher._id;
                                     const isEligible = !stTeacherId || isSelfAssigned;
 
-                                    let statusText = '';
-                                    if (isSelfAssigned) {
-                                      statusText = locale === 'ar' ? 'معين لديك' : 'Assigned to you';
-                                    } else if (stTeacherId) {
-                                      statusText = locale === 'ar' ? `معين لـ ${stTeacherName}` : `Assigned to ${stTeacherName}`;
-                                    } else {
-                                      statusText = locale === 'ar' ? 'غير معين' : 'Unassigned';
-                                    }
+                                    let statusText = isRtl ? 'غير معين' : 'Unassigned';
+                                    if (isSelfAssigned) statusText = isRtl ? 'معين لديك' : 'Assigned to you';
+                                    else if (stTeacherId) statusText = isRtl ? `معين لـ ${stTeacherName}` : `Assigned to ${stTeacherName}`;
 
                                     return (
                                       <div
                                         key={st._id}
-                                        style={{
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'space-between',
-                                          padding: '2px 0',
-                                          opacity: isEligible ? 1 : 0.8
-                                        }}
+                                        className={`flex flex-wrap items-center justify-between gap-2 py-1 ${
+                                          isEligible ? '' : 'opacity-80'
+                                        }`}
                                       >
                                         <label
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '10px',
-                                            margin: 0,
-                                            cursor: isEligible ? 'pointer' : 'default',
-                                            flex: 1,
-                                            minWidth: 0
-                                          }}
+                                          className={`flex items-center gap-2.5 flex-1 min-w-0 ${
+                                            isEligible ? 'cursor-pointer' : 'cursor-default'
+                                          }`}
                                         >
                                           {isEligible ? (
                                             <input
                                               type="checkbox"
                                               checked={checkedStudents.has(st._id)}
                                               onChange={() => handleToggleStudent(st._id)}
-                                              style={{ width: '16px', height: '16px', accentColor: 'var(--accent)' }}
+                                              className="h-4 w-4 rounded accent-indigo-600 cursor-pointer shrink-0"
                                             />
                                           ) : (
-                                            <span style={{ fontSize: '1.1rem', lineHeight: 1 }}>🔒</span>
+                                            <Lock className="h-4 w-4 text-amber-500 shrink-0" />
                                           )}
-                                          
-                                          {/* Font size is set to 0.95rem and bold for better readability */}
-                                          <span style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                            🎓 {st.userId?.name || '—'} {st.pharmacyName ? `(${st.pharmacyName})` : ''}
+                                          <GraduationCap className="h-4 w-4 text-[var(--text-muted)] shrink-0" />
+                                          <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                                            {st.userId?.name || '—'} {st.pharmacyName ? `(${st.pharmacyName})` : ''}
                                           </span>
                                         </label>
 
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                          <span style={{
-                                            fontWeight: 600,
-                                            fontSize: '0.8rem',
-                                            color: isSelfAssigned ? 'var(--accent)' : stTeacherId ? 'var(--yellow)' : 'var(--text-muted)'
-                                          }}>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <StatusBadge
+                                            variant={isSelfAssigned ? 'indigo' : stTeacherId ? 'warning' : 'neutral'}
+                                            className="text-[11px]"
+                                          >
                                             {statusText}
-                                          </span>
+                                          </StatusBadge>
                                           {stTeacherId && !isSelfAssigned && (
                                             <button
                                               type="button"
-                                              className="btn btn-sm btn-danger"
+                                              className="btn btn-danger btn-sm !py-1 !px-2 !text-[11px]"
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                handleReleaseStudent(st._id, st.userId?.name, stTeacherName);
-                                              }}
-                                              style={{
-                                                fontSize: '0.68rem',
-                                                padding: '2px 6px',
-                                                height: 'auto',
-                                                lineHeight: 1
+                                                setReleaseTarget({
+                                                  studentId: st._id,
+                                                  studentName: st.userId?.name,
+                                                  currentTeacherName: stTeacherName,
+                                                });
                                               }}
                                             >
-                                              {locale === 'ar' ? 'إلغاء التعيين القديم' : 'Release Old'}
+                                              {isRtl ? 'إلغاء التعيين القديم' : 'Release Old'}
                                             </button>
                                           )}
                                         </div>
@@ -809,70 +634,93 @@ export default function StudentDistribution() {
                     </div>
                   );
                 })
-              )}
-            </div>
-
-            {/* Affected Students List Preview */}
-            <div style={{
-              marginTop: '12px',
-              padding: '16px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border)'
-            }}>
-              <h4 style={{ marginBottom: '8px' }}>📋 {t('distribAffectedStudents')}</h4>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                {locale === 'ar'
-                  ? `سيتم ربط ${affectedStudentsList.length} طالب بالمشرف المختار (الطلاب المحددون فقط).`
-                  : `${affectedStudentsList.length} student(s) will be assigned to the selected supervisor (selected students only).`}
-              </p>
-              {affectedStudentsList.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
-                  {affectedStudentsList.map((st) => (
-                    <span
-                      key={st._id}
-                      style={{
-                        fontSize: '0.75rem',
-                        padding: '4px 8px',
-                        background: 'var(--bg-hover)',
-                        border: '1px solid var(--border)',
-                        borderRadius: '6px',
-                        color: 'var(--text-primary)',
-                        fontWeight: 500
-                      }}
-                    >
-                      👤 {st.userId?.name} {st.pharmacyName ? `(${st.pharmacyName})` : ''}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Action Buttons */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '10px' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => selectTeacher(selectedTeacher)}
-                disabled={applying}
-              >
-                {t('cancel')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleApplyDistribution}
-                disabled={applying || checkedStudents.size === 0}
-                style={{ minWidth: '150px' }}
-              >
-                {applying ? (locale === 'ar' ? '⏳ جاري الحفظ...' : '⏳ Applying...') : t('distribSaveBtn')}
-              </button>
-            </div>
-
+            )}
           </div>
-        )}
 
-      </div>
+          {/* Affected Students Preview */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-2.5">
+            <div className="flex items-center gap-2 font-bold text-sm text-[var(--text-primary)]">
+              <ClipboardList className="h-4 w-4 text-[var(--accent)]" />
+              <span>{t('distribAffectedStudents')}</span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {isRtl
+                ? `سيتم ربط ${affectedStudentsList.length} طالب بالمشرف المختار (الطلاب المحددون فقط).`
+                : `${affectedStudentsList.length} student(s) will be assigned to the selected supervisor (selected students only).`}
+            </p>
+            {affectedStudentsList.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {affectedStudentsList.map((st) => (
+                  <span
+                    key={st._id}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    {st.userId?.name} {st.pharmacyName ? `(${st.pharmacyName})` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Actions */}
+          <div className="flex flex-wrap justify-end gap-3 pt-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => selectTeacher(selectedTeacher)}
+              disabled={applying}
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary min-w-[160px]"
+              onClick={handleApplyDistribution}
+              disabled={applying || checkedStudents.size === 0}
+            >
+              {applying && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{applying ? (isRtl ? 'جاري الحفظ...' : 'Applying...') : t('distribSaveBtn')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Release Student Confirm */}
+      <ConfirmDialog
+        open={!!releaseTarget}
+        onClose={() => setReleaseTarget(null)}
+        onConfirm={executeReleaseStudent}
+        loading={releasing}
+        title={isRtl ? 'إلغاء تعيين الطالب' : 'Unassign Student'}
+        message={
+          releaseTarget
+            ? isRtl
+              ? `هل أنت متأكد من إلغاء تعيين الطالب ${releaseTarget.studentName} من المشرف ${releaseTarget.currentTeacherName || 'السابق'}؟`
+              : `Are you sure you want to unassign ${releaseTarget.studentName} from supervisor ${releaseTarget.currentTeacherName || 'previous'}?`
+            : ''
+        }
+        confirmText={isRtl ? 'إلغاء التعيين' : 'Unassign'}
+        cancelText={t('cancel')}
+      />
+
+      {/* Apply Distribution Confirm */}
+      <ConfirmDialog
+        open={!!applyConfirmUpdates}
+        onClose={() => setApplyConfirmUpdates(null)}
+        onConfirm={executeApplyDistribution}
+        loading={applying}
+        tone="primary"
+        title={t('distribSaveBtn')}
+        message={
+          applyConfirmUpdates && selectedTeacher
+            ? isRtl
+              ? `سيتم تحديث تعيين ${applyConfirmUpdates.length} طالب للمشرف ${selectedTeacher.name}. هل أنت متأكد؟`
+              : `This will update the assignment of ${applyConfirmUpdates.length} student(s) for supervisor ${selectedTeacher.name}. Are you sure?`
+            : ''
+        }
+        confirmText={t('distribSaveBtn')}
+        cancelText={t('cancel')}
+      />
     </div>
   );
 }

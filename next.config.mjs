@@ -2,6 +2,9 @@
 const nextConfig = {
   turbopack: {},
   transpilePackages: ['xlsx', 'exceljs'],
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'date-fns', 'chart.js', 'react-chartjs-2'],
+  },
   logging: {
     incomingRequests: false,
   },

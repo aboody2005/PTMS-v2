@@ -1,16 +1,18 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { api } from '@/utils/api';
 import { Doughnut, Bar } from 'react-chartjs-2';
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement, Title } from 'chart.js';
 import { useTranslation } from '@/context/LanguageContext';
+import { useTheme } from '@/context/ThemeContext';
+import PageHeader from '@/components/ui/PageHeader';
+import StatCard from '@/components/ui/StatCard';
+import StatusBadge from '@/components/ui/StatusBadge';
+import { PageLoader } from '@/components/ui/LoadingState';
+import { Users, GraduationCap, UserCheck, CheckCircle2, ArrowRight, ArrowLeft } from 'lucide-react';
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement, Title);
-
-const chartOpts = {
-  responsive: true, maintainAspectRatio: false,
-  plugins: { legend: { labels: { color: '#8b949e', font: { family: 'Inter' } } } },
-};
 
 export default function AdminDashboard() {
   const [reports, setReports] = useState([]);
@@ -18,123 +20,215 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true);
   const { locale, t } = useTranslation();
+  const { theme } = useTheme();
+  const isRtl = locale === 'ar';
+  const isDark = theme === 'dark';
 
   useEffect(() => {
     async function load() {
       try {
-        const [rRes, uRes] = await Promise.all([api.reports.get(), api.users.list({ limit: 1000 })]);
+        const [rRes, uRes] = await Promise.all([
+          api.reports.get(),
+          api.users.list({ limit: 1000, includeAvatar: false }),
+        ]);
         setReports(rRes.reports || []);
         setStats(rRes.stats || {});
         setUsers(uRes.users || []);
       } catch {}
-      finally { setLoading(false); }
+      finally {
+        setLoading(false);
+      }
     }
     load();
   }, []);
 
-  if (loading) return <div className="flex-center" style={{height:300}}><div className="spinner" /></div>;
+  if (loading) return <PageLoader />;
 
-  const teachers = users.filter(u => u.role === 'teacher').length;
-  const students = users.filter(u => u.role === 'student').length;
+  const teachers = users.filter((u) => u.role === 'teacher').length;
+  const students = users.filter((u) => u.role === 'student').length;
 
-  const doughnutData = {
-    labels: [
-      t('activeTraining'),
-      t('completedHours')
-    ],
-    datasets: [{ data: [stats.activeStudents || 0, stats.completedStudents || 0],
-      backgroundColor: ['#3fb950', '#7c3aed'], borderColor: 'transparent', borderWidth: 4 }],
+  const tickColor = isDark ? '#94a3b8' : '#64748b';
+  const gridColor = isDark ? 'rgba(36, 50, 82, 0.55)' : 'rgba(226, 232, 240, 0.8)';
+
+  const chartOpts = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        labels: {
+          color: isDark ? '#cbd5e1' : '#334155',
+          font: { size: 12, weight: '600' },
+          padding: 16,
+          usePointStyle: true,
+          pointStyle: 'circle',
+        },
+      },
+    },
   };
 
-  // Visits per month (last 6 months)
-  const months = locale === 'ar' 
+  const doughnutData = {
+    labels: [t('activeTraining'), t('completedHours')],
+    datasets: [
+      {
+        data: [stats.activeStudents || 0, stats.completedStudents || 0],
+        backgroundColor: [isDark ? '#10b981' : '#059669', isDark ? '#6366f1' : '#4f46e5'],
+        borderColor: isDark ? '#131c31' : '#ffffff',
+        borderWidth: 3,
+      },
+    ],
+  };
+
+  const months = isRtl
     ? ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول']
-    : ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
   const now = new Date();
   const last6 = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - 5 + i);
     return { label: months[d.getMonth()], month: d.getMonth(), year: d.getFullYear() };
   });
+
   const visitsByMonth = last6.map(({ month, year }) => {
-    return reports.reduce((acc, r) => acc + r.visits.filter(v => {
-      const vd = new Date(v.visitedAt);
-      return vd.getMonth() === month && vd.getFullYear() === year;
-    }).length, 0);
+    return reports.reduce(
+      (acc, r) =>
+        acc +
+        r.visits.filter((v) => {
+          const vd = new Date(v.visitedAt);
+          return vd.getMonth() === month && vd.getFullYear() === year;
+        }).length,
+      0
+    );
   });
 
   const barData = {
-    labels: last6.map(m => m.label),
-    datasets: [{ label: locale === 'ar' ? 'الزيارات' : 'Visits', data: visitsByMonth, backgroundColor: 'rgba(0,212,255,0.6)', borderRadius: 6, borderSkipped: false }],
+    labels: last6.map((m) => m.label),
+    datasets: [
+      {
+        label: isRtl ? 'الزيارات' : 'Visits',
+        data: visitsByMonth,
+        backgroundColor: isDark ? 'rgba(99, 102, 241, 0.78)' : 'rgba(79, 70, 229, 0.85)',
+        borderRadius: 8,
+        borderSkipped: false,
+      },
+    ],
   };
-  const barOpts = { ...chartOpts, scales: { x: { ticks: { color: '#8b949e' }, grid: { color: 'rgba(48,54,61,0.6)' } }, y: { ticks: { color: '#8b949e' }, grid: { color: 'rgba(48,54,61,0.6)' }, beginAtZero: true } } };
+
+  const barOpts = {
+    ...chartOpts,
+    scales: {
+      x: { ticks: { color: tickColor }, grid: { display: false } },
+      y: { ticks: { color: tickColor, precision: 0 }, grid: { color: gridColor }, beginAtZero: true },
+    },
+  };
+
+  const ArrowIcon = isRtl ? ArrowLeft : ArrowRight;
 
   return (
-    <div>
-      <div className="page-header">
-        <h1>{locale === 'ar' ? 'لوحة التحكم للمسؤول' : 'Admin Dashboard'}</h1>
-        <p className="text-muted">{locale === 'ar' ? 'نظرة عامة على النظام والتحليلات' : 'System overview and analytics'}</p>
+    <div className="space-y-6">
+      <PageHeader
+        title={isRtl ? 'لوحة التحكم للمسؤول' : 'Admin Dashboard'}
+        description={isRtl ? 'نظرة عامة على النظام والتحليلات ومؤشرات التدريب' : 'System overview, supervision analytics, and training metrics'}
+        actions={
+          <Link href="/admin/assignments" className="btn btn-primary btn-sm">
+            <span>{t('sideAssignments')}</span>
+            <ArrowIcon className="h-4 w-4" />
+          </Link>
+        }
+      />
+
+      {/* KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          icon={Users}
+          tone="indigo"
+          label={isRtl ? 'إجمالي المستخدمين' : 'Total Users'}
+          value={users.length}
+        />
+        <StatCard icon={GraduationCap} tone="emerald" label={t('totalStudents')} value={students} />
+        <StatCard icon={UserCheck} tone="blue" label={t('totalTeachers')} value={teachers} />
+        <StatCard icon={CheckCircle2} tone="amber" label={t('totalVisits')} value={stats.totalVisits || 0} />
       </div>
 
-      <div className="grid grid-4" style={{marginBottom:24}}>
-        {[
-          { icon: '👥', label: locale === 'ar' ? 'إجمالي المستخدمين' : 'Total Users', value: users.length, color: 'var(--accent)', bg: 'var(--accent-dim)' },
-          { icon: '🎓', label: t('totalStudents'), value: students, color: 'var(--green)', bg: 'var(--green-dim)' },
-          { icon: '👨‍🏫', label: t('totalTeachers'), value: teachers, color: 'var(--purple)', bg: 'var(--purple-dim)' },
-          { icon: '✅', label: t('totalVisits'), value: stats.totalVisits || 0, color: 'var(--yellow)', bg: 'var(--yellow-dim)' },
-        ].map(({ icon, label, value, color, bg }) => (
-          <div key={label} className="stat-card">
-            <div className="stat-icon" style={{background:bg,color}}>{icon}</div>
-            <div className="stat-info"><p>{label}</p><h3>{value}</h3></div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-2" style={{marginBottom:24}}>
+      {/* Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card">
           <div className="card-header">
-            <h4 className="card-title">{locale === 'ar' ? 'توزيع حالة الطلاب' : 'Student Status Distribution'}</h4>
+            <h4 className="card-title">{isRtl ? 'توزيع حالة الطلاب' : 'Student Status Distribution'}</h4>
           </div>
-          <div style={{height:240}}><Doughnut data={doughnutData} options={chartOpts} /></div>
+          <div className="h-64">
+            <Doughnut data={doughnutData} options={chartOpts} />
+          </div>
         </div>
+
         <div className="card">
           <div className="card-header">
-            <h4 className="card-title">{locale === 'ar' ? 'الزيارات شهرياً (آخر 6 أشهر)' : 'Visits per Month (Last 6)'}</h4>
+            <h4 className="card-title">{isRtl ? 'الزيارات شهرياً (آخر 6 أشهر)' : 'Visits per Month (Last 6)'}</h4>
           </div>
-          <div style={{height:240}}><Bar data={barData} options={barOpts} /></div>
+          <div className="h-64">
+            <Bar data={barData} options={barOpts} />
+          </div>
         </div>
       </div>
 
-      {/* Recent students table */}
-      <div className="card" style={{padding:0}}>
-        <div className="card-header" style={{padding:'16px 20px'}}>
-          <h4 className="card-title">{locale === 'ar' ? 'المستخدمون المنضمون حديثاً' : 'Recently Joined Users'}</h4>
-          <a href="/admin/users" className="btn btn-sm btn-secondary">{locale === 'ar' ? 'عرض الكل' : 'View All'}</a>
+      {/* Recently Joined Users */}
+      <div className="card !p-0 overflow-hidden">
+        <div className="px-5 py-4 border-b border-[var(--border-light)] flex items-center justify-between gap-3">
+          <h4 className="card-title">{isRtl ? 'المستخدمون المنضمون حديثاً' : 'Recently Joined Users'}</h4>
+          <Link href="/admin/users" className="btn btn-secondary btn-sm">
+            {isRtl ? 'عرض الكل' : 'View All'}
+          </Link>
         </div>
-        <div className="table-wrapper">
+
+        <div className="hidden sm:block overflow-x-auto">
           <table>
             <thead>
               <tr>
-                <th>{locale === 'ar' ? 'الاسم الكامل' : 'Full Name'}</th>
-                <th>{locale === 'ar' ? 'البريد الإلكتروني' : 'Email Address'}</th>
-                <th>{locale === 'ar' ? 'الدور' : 'Role'}</th>
-                <th>{locale === 'ar' ? 'تاريخ الانضمام' : 'Joined'}</th>
+                <th>{isRtl ? 'الاسم الكامل' : 'Full Name'}</th>
+                <th>{isRtl ? 'البريد الإلكتروني' : 'Email Address'}</th>
+                <th>{isRtl ? 'الدور' : 'Role'}</th>
+                <th>{isRtl ? 'تاريخ الانضمام' : 'Joined'}</th>
               </tr>
             </thead>
             <tbody>
-              {users.slice(0, 8).map(u => (
+              {users.slice(0, 8).map((u) => (
                 <tr key={u._id}>
-                  <td style={{fontWeight:600,fontSize:'0.875rem'}}>{u.name}</td>
-                  <td className="text-sm text-muted">{u.email}</td>
+                  <td className="font-semibold text-[var(--text-primary)]">{u.name}</td>
+                  <td className="text-sm text-[var(--text-muted)]">{u.email}</td>
                   <td>
-                    <span className={`badge badge-${u.role === 'admin' ? 'error' : u.role === 'teacher' ? 'info' : 'success'}`}>
+                    <StatusBadge
+                      variant={u.role === 'admin' ? 'error' : u.role === 'teacher' ? 'indigo' : 'success'}
+                      dot
+                    >
                       {u.role === 'admin' ? t('roleAdmin') : u.role === 'teacher' ? t('roleTeacher') : t('roleStudent')}
-                    </span>
+                    </StatusBadge>
                   </td>
-                  <td className="text-sm text-muted">{new Date(u.createdAt).toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US')}</td>
+                  <td className="text-sm text-[var(--text-muted)] tabular-nums">
+                    {new Date(u.createdAt).toLocaleDateString(isRtl ? 'ar-EG' : 'en-US')}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="sm:hidden divide-y divide-[var(--border-light)]">
+          {users.slice(0, 8).map((u) => (
+            <div key={u._id} className="p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-semibold text-sm text-[var(--text-primary)] truncate">{u.name}</p>
+                <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">{u.email}</p>
+                <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                  {new Date(u.createdAt).toLocaleDateString(isRtl ? 'ar-EG' : 'en-US')}
+                </p>
+              </div>
+              <StatusBadge
+                variant={u.role === 'admin' ? 'error' : u.role === 'teacher' ? 'indigo' : 'success'}
+                dot
+              >
+                {u.role === 'admin' ? t('roleAdmin') : u.role === 'teacher' ? t('roleTeacher') : t('roleStudent')}
+              </StatusBadge>
+            </div>
+          ))}
         </div>
       </div>
     </div>

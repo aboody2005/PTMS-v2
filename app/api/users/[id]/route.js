@@ -53,6 +53,35 @@ export async function DELETE(req, { params }) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
+    // 2.1. Prevent self-deletion of the currently logged-in admin account
+    if (user.id === id) {
+      return NextResponse.json(
+        { error: 'لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول به' },
+        { status: 400 }
+      );
+    }
+
+    // 2.2. If target is an admin, ensure at least one admin remains in the system
+    const { data: targetProfile } = await supabaseAdmin
+      .from('profiles')
+      .select('role')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (targetProfile?.role === 'admin') {
+      const { count: adminCount } = await supabaseAdmin
+        .from('profiles')
+        .select('*', { count: 'exact', head: true })
+        .eq('role', 'admin');
+
+      if (adminCount !== null && adminCount <= 1) {
+        return NextResponse.json(
+          { error: 'لا يمكن حذف المسؤول الوحيد المتبقي في النظام' },
+          { status: 400 }
+        );
+      }
+    }
+
     // 3. Explicitly delete user data in the correct dependency order.
     // This ensures that all old data is thoroughly cleaned up, even if the database
     // foreign key cascades are not properly configured on the Supabase instance.
@@ -102,9 +131,9 @@ export async function DELETE(req, { params }) {
       // Proceed to delete the auth user to prevent orphaned states.
     }
 
-    // 4. Delete the user from Supabase Auth
+    // 4. Delete the user from Supabase Auth if not already removed by database triggers
     const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(id);
-    if (deleteError) {
+    if (deleteError && !deleteError.message?.toLowerCase().includes('not found')) {
       return NextResponse.json({ error: deleteError.message }, { status: 400 });
     }
 
