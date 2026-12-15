@@ -1,56 +1,15 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-function getAdminClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !supabaseServiceKey) {
-    throw new Error('Missing SUPABASE_SERVICE_ROLE_KEY on server');
-  }
-
-  return createClient(supabaseUrl, supabaseServiceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+import { requireAdmin } from '@/lib/apiAuth';
 
 export async function DELETE(req, { params }) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+  const { user, supabaseAdmin } = authResult;
+
   try {
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
-    }
-
-    // 1. Authenticate the requester via the Authorization header token
-    const authHeader = req.headers.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const token = authHeader.substring(7); // Remove 'Bearer '
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    // Create client using user's own token to verify authenticity
-    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false },
-    });
-
-    const { data: { user }, error: authError } = await userClient.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // 2. Check if the requester is an active administrator in the database
-    const supabaseAdmin = getAdminClient();
-    const { data: requesterProfile, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('role, is_active')
-      .eq('id', user.id)
-      .single();
-
-    if (profileError || !requesterProfile || requesterProfile.role !== 'admin' || !requesterProfile.is_active) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     // 2.1. Prevent self-deletion of the currently logged-in admin account
@@ -144,42 +103,14 @@ export async function DELETE(req, { params }) {
 }
 
 export async function PUT(req, { params }) {
+  const authResult = await requireAdmin(req);
+  if (authResult instanceof Response) return authResult;
+  const { supabaseAdmin } = authResult;
+
   try {
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
-    }
-
-    // 1. Authenticate the requester via the Authorization header token
-    const authHeader = req.headers.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const token = authHeader.substring(7); // Remove 'Bearer '
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    // Create client using user's own token to verify authenticity
-    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false },
-    });
-
-    const { data: { user }, error: authError } = await userClient.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // 2. Check if the requester is an active administrator in the database
-    const supabaseAdmin = getAdminClient();
-    const { data: requesterProfile, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('role, is_active')
-      .eq('id', user.id)
-      .single();
-
-    if (profileError || !requesterProfile || requesterProfile.role !== 'admin' || !requesterProfile.is_active) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     // 3. Parse input body

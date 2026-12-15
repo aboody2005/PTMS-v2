@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { checkRateLimit } from '@/lib/apiAuth';
+import { RESET_TOKEN_REGEX } from '@/lib/resetToken';
 
 // In-memory rate limit store (module-level)
 const resetPasswordRateLimitStore = new Map();
@@ -19,16 +20,22 @@ function getAdminClient() {
 }
 
 export async function POST(req) {
-  // Rate limiting: max 10 reset attempts per IP per 15 minutes
-  const rateLimitResult = await checkRateLimit(req, resetPasswordRateLimitStore, 10, 900_000);
+  // Rate limiting: max 5 reset attempts per IP per 15 minutes
+  // (tight on purpose — reset codes are only 6 digits)
+  const rateLimitResult = await checkRateLimit(req, resetPasswordRateLimitStore, 5, 900_000);
   if (rateLimitResult) return rateLimitResult;
 
   try {
     const body = await req.json();
-    const { token, password } = body;
+    const { password } = body;
+    const token = String(body.token ?? '').trim();
 
     if (!token || !password) {
       return NextResponse.json({ error: 'Token and password are required' }, { status: 400 });
+    }
+
+    if (!RESET_TOKEN_REGEX.test(token)) {
+      return NextResponse.json({ error: 'Reset code must be 6 digits' }, { status: 400 });
     }
 
     // Enforce consistent 8-character minimum (matches client-side registration)
@@ -38,11 +45,13 @@ export async function POST(req) {
 
     const supabaseAdmin = getAdminClient();
 
-    // 1. Find profile by reset token
+    // 1. Find the profile holding this (still valid) reset code
     const { data: profile, error: profileError } = await supabaseAdmin
       .from('profiles')
       .select('id, reset_token_expiry')
       .eq('reset_token', token)
+      .gt('reset_token_expiry', new Date().toISOString())
+      .limit(1)
       .maybeSingle();
 
     if (profileError || !profile) {

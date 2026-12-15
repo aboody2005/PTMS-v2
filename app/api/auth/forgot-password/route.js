@@ -12,7 +12,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { checkRateLimit } from '@/lib/apiAuth';
-import { randomBytes } from 'crypto';
+import { issueResetToken } from '@/lib/resetToken';
 
 // In-memory rate limit store (module-level)
 const forgotPasswordRateLimitStore = new Map();
@@ -63,14 +63,8 @@ export async function POST(req) {
       return NextResponse.json(VAGUE_RESPONSE);
     }
 
-    // Generate a cryptographically secure token server-side
-    const token = randomBytes(32).toString('hex');
-    const expiry = new Date(Date.now() + 3_600_000).toISOString(); // 1 hour
-
-    await supabaseAdmin
-      .from('profiles')
-      .update({ reset_token: token, reset_token_expiry: expiry })
-      .eq('id', profile.id);
+    // Generate a unique 6-digit code server-side (retrieved from the admin)
+    await issueResetToken(supabaseAdmin, profile.id);
 
     return NextResponse.json(VAGUE_RESPONSE);
   } catch (err) {

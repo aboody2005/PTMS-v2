@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 import { format } from 'date-fns';
-import { supabase } from '@/lib/supabaseClient';
+import { getValidAccessToken } from './api';
 import { formatTimeOnly12h } from './date';
 
 export function exportReportsCSV(reports, filename = 'student_reports', locale = 'en') {
@@ -73,8 +73,7 @@ export async function exportReportsExcel(
     unregisteredStudents = unregisteredList;
   } else {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
+      const token = await getValidAccessToken();
       const res = await fetch('/api/official-students', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });

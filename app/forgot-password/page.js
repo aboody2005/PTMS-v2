@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { api } from '@/utils/api';
 import { useTranslation } from '@/context/LanguageContext';
 import AuthShell from '@/components/ui/AuthShell';
+import { normalizePhoneDigits } from '@/utils/trainingFormat';
 import {
   Eye,
   EyeOff,
@@ -47,8 +48,11 @@ export default function ForgotPasswordPage() {
   const doReset = async (e) => {
     e.preventDefault();
     setError('');
-    if (newPassword.length < 6) {
-      return setError(isRtl ? 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل' : 'Password must be at least 6 characters');
+    if (!/^\d{6}$/.test(token)) {
+      return setError(isRtl ? 'رمز إعادة التعيين يجب أن يتكون من 6 أرقام' : 'Reset code must be exactly 6 digits');
+    }
+    if (newPassword.length < 8) {
+      return setError(isRtl ? 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل' : 'Password must be at least 8 characters');
     }
     if (newPassword !== confirm) {
       return setError(isRtl ? 'كلمتا المرور غير متطابقتين' : 'Passwords do not match');
@@ -163,10 +167,15 @@ export default function ForgotPasswordPage() {
           <div className="form-group">
             <label className="form-label">{isRtl ? 'رمز إعادة التعيين' : 'Reset Token'}</label>
             <input
-              className="form-control font-mono text-xs"
+              className="form-control font-mono text-lg tracking-[0.35em] [text-indent:0.35em] text-center"
+              dir="ltr"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
               value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={isRtl ? 'أدخل الرمز هنا' : 'Paste token here'}
+              onChange={(e) => setToken(normalizePhoneDigits(e.target.value, 6))}
+              placeholder="000000"
               required
             />
           </div>

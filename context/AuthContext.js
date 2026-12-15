@@ -1,6 +1,7 @@
 'use client';
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { getValidAccessToken } from '@/utils/api';
 
 const AuthContext = createContext(null);
 
@@ -79,8 +80,18 @@ export function AuthProvider({ children }) {
           }
           const profile = await fetchProfile(session.user);
           if (mounted) {
-            setUser(profile);
-            writeCachedProfile(profile);
+            if (!profile) {
+              // If the user account was deleted or deactivated, clear stale session tokens
+              const { data: check, error: authErr } = await supabase.auth.getUser();
+              if (authErr || !check?.user || !(await fetchProfile(check.user))) {
+                writeCachedProfile(null);
+                setUser(null);
+                await supabase.auth.signOut();
+              }
+            } else {
+              setUser(profile);
+              writeCachedProfile(profile);
+            }
           }
         }
         if (mounted) setLoading(false);
@@ -180,8 +191,7 @@ export function AuthProvider({ children }) {
   const updateUser = (updates) => setUser((prev) => ({ ...prev, ...updates }));
 
   const getToken = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    return session?.access_token || null;
+    return await getValidAccessToken();
   };
 
   return (

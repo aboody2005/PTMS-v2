@@ -27,9 +27,20 @@ import {
   GraduationCap,
   UserCheck,
   ShieldCheck,
+  Clock,
 } from 'lucide-react';
 
 const EMPTY_FORM = { name: '', email: '', password: '', role: 'student', phone: '', gender: '' };
+
+function formatCountdown(expiryIso, nowMs) {
+  if (!expiryIso) return null;
+  const remainingMs = new Date(expiryIso).getTime() - nowMs;
+  if (remainingMs <= 0) return null;
+  const totalSec = Math.ceil(remainingMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export default function AdminUsers() {
   const { user: currentUser } = useAuth();
@@ -47,15 +58,28 @@ export default function AdminUsers() {
 
   const [tokenModal, setTokenModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [activeToken, setActiveToken] = useState('');
-  const [activeTokenExpiry, setActiveTokenExpiry] = useState('');
+  const [resetTokens, setResetTokens] = useState({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [generatingToken, setGeneratingToken] = useState(false);
+  const [revokingUserId, setRevokingUserId] = useState(null);
   const [showCreatePassword, setShowCreatePassword] = useState(false);
+
+  const getActiveResetToken = (userId) => {
+    const entry = resetTokens[userId];
+    if (!entry) return null;
+    const remaining = formatCountdown(entry.expiry, nowMs);
+    if (!remaining) return null;
+    return { ...entry, remaining };
+  };
+
+  const selectedTokenInfo = selectedUser ? getActiveResetToken(selectedUser._id) : null;
+  const activeToken = selectedTokenInfo?.token || '';
+  const activeTokenExpiry = selectedTokenInfo?.expiry || '';
+  const hasAnyResetToken = Object.keys(resetTokens).length > 0;
 
   const openTokenModal = (u) => {
     setSelectedUser(u);
-    setActiveToken('');
-    setActiveTokenExpiry('');
+    setNowMs(Date.now());
     setTokenModal(true);
   };
 
@@ -64,10 +88,15 @@ export default function AdminUsers() {
     setGeneratingToken(true);
     try {
       const data = await api.users.generateResetToken(selectedUser._id);
-      setActiveToken(data.resetToken);
-      setActiveTokenExpiry(data.resetTokenExpiry);
-      toast.success(isRtl ? 'تم توليد رمز إعادة التعيين بنجاح!' : 'Reset token generated!');
-      load();
+      setNowMs(Date.now());
+      setResetTokens((prev) => ({
+        ...prev,
+        [selectedUser._id]: {
+          token: data.resetToken,
+          expiry: data.resetTokenExpiry,
+        },
+      }));
+      toast.success(isRtl ? 'تم توليد رمز إعادة التعيين لمدة 15 دقيقة!' : 'Reset code generated (valid for 15 min)!');
     } catch (err) {
       toast.error(err.message || (isRtl ? 'فشل توليد الرمز' : 'Failed to generate token'));
     } finally {
@@ -75,11 +104,41 @@ export default function AdminUsers() {
     }
   };
 
+  const handleDeleteToken = async (targetUserId) => {
+    const uid = targetUserId || selectedUser?._id;
+    if (!uid) return;
+    setRevokingUserId(uid);
+    try {
+      await api.users.revokeResetToken(uid);
+      setResetTokens((prev) => {
+        const next = { ...prev };
+        delete next[uid];
+        return next;
+      });
+      toast.success(isRtl ? 'تم حذف رمز إعادة التعيين' : 'Reset token deleted');
+    } catch (err) {
+      toast.error(err.message || (isRtl ? 'فشل حذف الرمز' : 'Failed to delete token'));
+    } finally {
+      setRevokingUserId(null);
+    }
+  };
+
   const load = async () => {
     setLoading(true);
     try {
-      const data = await api.users.list({ page: 1, limit: 10000 });
+      const [data, tokenRes] = await Promise.all([
+        api.users.list({ page: 1, limit: 10000 }),
+        api.users.listResetTokens().catch(() => ({ tokens: [] })),
+      ]);
       setUsers(data.users || []);
+      const tokenMap = {};
+      (tokenRes.tokens || []).forEach((item) => {
+        if (item.userId && item.resetToken && item.resetTokenExpiry) {
+          tokenMap[item.userId] = { token: item.resetToken, expiry: item.resetTokenExpiry };
+        }
+      });
+      setNowMs(Date.now());
+      setResetTokens(tokenMap);
     } catch {}
     finally {
       setLoading(false);
@@ -91,6 +150,33 @@ export default function AdminUsers() {
       load();
     });
   }, []);
+
+  // Tick every second while any active reset code exists, and auto-purge expired codes from DB & UI
+  useEffect(() => {
+    if (!hasAnyResetToken) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      setResetTokens((prev) => {
+        let changed = false;
+        const next = {};
+        for (const [uid, entry] of Object.entries(prev)) {
+          if (new Date(entry.expiry).getTime() > now) {
+            next[uid] = entry;
+          } else {
+            changed = true;
+          }
+        }
+        if (changed) {
+          // Trigger server-side purge of expired reset codes
+          api.users.listResetTokens().catch(() => {});
+          return next;
+        }
+        return prev;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasAnyResetToken]);
 
   const filtered = useMemo(() => {
     return users.filter((u) => {
@@ -251,11 +337,12 @@ export default function AdminUsers() {
               <tbody>
                 {filtered.map((u) => {
                   const isSelf = currentUser && (currentUser._id === u._id || currentUser.id === u._id);
+                  const rt = getActiveResetToken(u._id);
                   return (
                   <tr key={u._id}>
                     <td>
-                      <div className="flex items-center gap-3 min-w-[180px]">
-                        <div className="h-9 w-9 rounded-xl bg-[var(--accent-dim)] text-[var(--accent-text)] flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden">
+                      <div className="flex items-start gap-3 min-w-[220px]">
+                        <div className="h-9 w-9 rounded-xl bg-[var(--accent-dim)] text-[var(--accent-text)] flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden mt-0.5">
                           {u.profileImage ? (
                             /* eslint-disable-next-line @next/next/no-img-element */
                             <img src={u.profileImage} alt={u.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
@@ -263,7 +350,48 @@ export default function AdminUsers() {
                             u.name?.charAt(0).toUpperCase() || '?'
                           )}
                         </div>
-                        <span className="font-semibold text-[var(--text-primary)]">{u.name}</span>
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold text-[var(--text-primary)] block">{u.name}</span>
+                          {rt && (
+                            <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px]">
+                              <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
+                                <Clock className="h-3 w-3 shrink-0" />
+                                <span>{isRtl ? 'إعادة تعيين:' : 'Reset:'}</span>
+                              </span>
+                              <code
+                                dir="ltr"
+                                className="rounded bg-slate-950/15 dark:bg-slate-950/60 px-1.5 py-0.5 font-mono font-bold tracking-[0.18em] [text-indent:0.18em] text-[var(--accent-text)] select-all tabular-nums"
+                              >
+                                {rt.token}
+                              </code>
+                              <span dir="ltr" className="font-mono font-semibold text-[var(--text-muted)] tabular-nums">
+                                {rt.remaining}
+                              </span>
+                              <button
+                                type="button"
+                                className="rounded p-0.5 text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] transition-colors"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(rt.token);
+                                  toast.success(isRtl ? 'تم نسخ الرمز!' : 'Code copied!');
+                                }}
+                                title={t('copyToken')}
+                                aria-label={t('copyToken')}
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                className="rounded p-0.5 text-rose-500 hover:bg-rose-500/15 transition-colors disabled:opacity-50"
+                                onClick={() => handleDeleteToken(u._id)}
+                                disabled={revokingUserId === u._id}
+                                title={isRtl ? 'حذف الرمز' : 'Delete code'}
+                                aria-label={isRtl ? 'حذف الرمز' : 'Delete code'}
+                              >
+                                {revokingUserId === u._id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </td>
                     <td className="text-sm text-[var(--text-secondary)]">{u.email}</td>
@@ -279,7 +407,7 @@ export default function AdminUsers() {
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
+                          className={`btn btn-secondary btn-sm ${rt ? '!border-amber-500/40 !text-amber-600 dark:!text-amber-400' : ''}`}
                           onClick={() => openTokenModal(u)}
                         >
                           <KeyRound className="h-3.5 w-3.5" />
@@ -307,6 +435,7 @@ export default function AdminUsers() {
           <div className="md:hidden space-y-3">
             {filtered.map((u) => {
               const isSelf = currentUser && (currentUser._id === u._id || currentUser.id === u._id);
+              const rt = getActiveResetToken(u._id);
               return (
               <div key={u._id} className="card !p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -317,6 +446,48 @@ export default function AdminUsers() {
                   {roleBadge(u.role)}
                 </div>
 
+                {rt && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <Clock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span className="font-semibold text-amber-600 dark:text-amber-400">
+                        {isRtl ? 'إعادة تعيين:' : 'Reset:'}
+                      </span>
+                      <code
+                        dir="ltr"
+                        className="rounded bg-slate-950/15 dark:bg-slate-950/60 px-2 py-0.5 font-mono font-bold tracking-[0.2em] [text-indent:0.2em] text-[var(--accent-text)] select-all tabular-nums"
+                      >
+                        {rt.token}
+                      </code>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span dir="ltr" className="font-mono text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                        {rt.remaining}
+                      </span>
+                      <button
+                        type="button"
+                        className="rounded-md p-1 text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                        onClick={() => {
+                          navigator.clipboard.writeText(rt.token);
+                          toast.success(isRtl ? 'تم نسخ الرمز!' : 'Code copied!');
+                        }}
+                        aria-label={t('copyToken')}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-md p-1 text-rose-500 hover:bg-rose-500/15 disabled:opacity-50"
+                        onClick={() => handleDeleteToken(u._id)}
+                        disabled={revokingUserId === u._id}
+                        aria-label={isRtl ? 'حذف الرمز' : 'Delete code'}
+                      >
+                        {revokingUserId === u._id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-light)] text-xs text-[var(--text-muted)]">
                   <div className="flex items-center gap-2">
                     <span className="tabular-nums">{u.phone || '—'}</span>
@@ -324,7 +495,11 @@ export default function AdminUsers() {
                     <span>{u.gender === 'male' ? t('genderMale') : u.gender === 'female' ? t('genderFemale') : u.gender || '—'}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openTokenModal(u)}>
+                    <button
+                      type="button"
+                      className={`btn btn-secondary btn-sm ${rt ? '!border-amber-500/40 !text-amber-600 dark:!text-amber-400' : ''}`}
+                      onClick={() => openTokenModal(u)}
+                    >
                       <KeyRound className="h-3.5 w-3.5" />
                       <span>{isRtl ? 'الرمز' : 'Token'}</span>
                     </button>
@@ -492,7 +667,10 @@ export default function AdminUsers() {
                   {t('generatedTokenLabel')}
                 </p>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-lg bg-slate-950/15 dark:bg-slate-950/60 px-3 py-2 font-mono text-xs text-[var(--accent-text)] break-all select-all">
+                  <code
+                    dir="ltr"
+                    className="flex-1 rounded-lg bg-slate-950/15 dark:bg-slate-950/60 px-3 py-2.5 text-center font-mono text-2xl font-bold tracking-[0.35em] [text-indent:0.35em] text-[var(--accent-text)] select-all tabular-nums"
+                  >
                     {activeToken}
                   </code>
                   <button
@@ -506,12 +684,29 @@ export default function AdminUsers() {
                     <Copy className="h-3.5 w-3.5" />
                     <span>{t('copyToken')}</span>
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm shrink-0"
+                    onClick={() => handleDeleteToken(selectedUser._id)}
+                    disabled={revokingUserId === selectedUser._id}
+                    aria-label={isRtl ? 'حذف الرمز' : 'Delete token'}
+                  >
+                    {revokingUserId === selectedUser._id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                    <span>{isRtl ? 'حذف' : 'Delete'}</span>
+                  </button>
                 </div>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {isRtl ? 'ينتهي في: ' : 'Expires: '}
-                  {new Date(activeTokenExpiry).toLocaleString(isRtl ? 'ar-EG' : 'en-US')}
-                  {new Date(activeTokenExpiry) < new Date() ? (isRtl ? ' (منتهي الصلاحية)' : ' (EXPIRED)') : ''}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                  <span>
+                    {isRtl ? 'ينتهي في: ' : 'Expires: '}
+                    {new Date(activeTokenExpiry).toLocaleTimeString(isRtl ? 'ar-EG' : 'en-US')}
+                  </span>
+                  {selectedTokenInfo?.remaining && (
+                    <span className="inline-flex items-center gap-1 font-mono font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                      <Clock className="h-3.5 w-3.5" />
+                      <span dir="ltr">{selectedTokenInfo.remaining}</span>
+                    </span>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="alert alert-info">
