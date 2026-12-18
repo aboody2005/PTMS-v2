@@ -7,7 +7,7 @@ import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
 import SearchInput from '@/components/ui/SearchInput';
 import { PageLoader } from '@/components/ui/LoadingState';
-import { FileText, CheckCircle2, RefreshCw, Download, Building2 } from 'lucide-react';
+import { FileText, CheckCircle2, Search, RefreshCw, Download, Building2 } from 'lucide-react';
 
 export default function StudentNotesPage() {
   const { locale } = useTranslation();

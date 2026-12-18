@@ -288,7 +288,7 @@ export default function StudentDistribution() {
       setSelectedTeacher(updatedTeacher);
 
       let nextFiltered = latestStudents;
-      if (monthFilter) nextFiltered = nextFiltered.filter((s) => getStudentMonth(s) === monthFilter);
+      if (monthFilter) nextFiltered = nextFiltered.filter((s) => getTrainingMonthKey(s.startDate) === monthFilter);
       if (assignmentFilter === 'assigned') nextFiltered = nextFiltered.filter((s) => !!getStudentTeacherId(s));
       else if (assignmentFilter === 'unassigned') nextFiltered = nextFiltered.filter((s) => !getStudentTeacherId(s));
       recomputePrechecked(updatedTeacher, nextFiltered);

@@ -9,7 +9,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import SearchInput from '@/components/ui/SearchInput';
 import { PageLoader } from '@/components/ui/LoadingState';
 import { formatTrainingDays } from '@/utils/trainingFormat';
-import { AlertTriangle, CheckCircle2, RefreshCw, Download, MapPin, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Search, RefreshCw, Download, MapPin, X } from 'lucide-react';
 
 function fmtDate(val, ar) {
   if (!val) return null;
